@@ -42,6 +42,14 @@ scope:
   - OPENAI_API_KEY=
   - ANTHROPIC_API_KEY=
   - GEMINI_API_KEY=
+  forbidden_symbol_exemptions:
+  - path: frameworks/manifests/folio-watch-v1-4-0.yaml
+    reason: Manifest declares key-like forbidden symbols for the scanner; it is not runtime code or credential material.
+    symbols:
+    - API_KEY=
+    - OPENAI_API_KEY=
+    - ANTHROPIC_API_KEY=
+    - GEMINI_API_KEY=
   cardinality_assertions:
   - name: folio-watch-v1-4-0 focused contract anchors exist
     command: test -f folio/watch.py && rg -n "stable|_failed|dry_run|once|archive" folio/watch.py tests/test_watch.py
