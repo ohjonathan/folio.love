@@ -5,6 +5,38 @@ All notable changes to folio.love are documented here. The format loosely follow
 the `folio enrich diagnose` slice, which closes a roadmap-named, formerly-Tier-4-deferred
 deliverable per parent enrich spec §7.7. Subsequent breaking changes follow standard semver.
 
+## [Unreleased]
+
+## [v1.5.2] — 2026-07-15
+
+### Fixed
+
+- **Dense interaction analysis now rejects every provider-truncated response
+  (issues #83 and #84).** Single-pass, chunk, and reduce calls use the same strict
+  contract: even parseable JSON is discarded when the provider reports
+  truncation. Folio retries the same profile once at twice its configured budget
+  (capped at 32768), then advances through configured fallback profiles using
+  each provider's own budget.
+- **Exhausted truncation is distinct from ordinary analysis failure.** If any
+  truncation occurred and no profile completes, the saved interaction remains
+  `llm_status: pending` and `review_status: flagged`, contains no partial
+  findings, carries the `analysis_truncated` review flag, and renders an
+  **Analysis Truncated** warning. Missing credentials, provider failures, empty
+  input, and ordinary malformed responses continue to use
+  `analysis_unavailable`.
+
+### Added
+
+- **Configurable `providers.<name>.interaction_max_tokens`.** The response budget
+  for interaction-ingest analysis defaults to `8192` and is validated as an
+  integer from `1` through `32768`. The limit is provider-specific, so fallback
+  profiles do not inherit a primary provider's budget.
+- **Truncation and escalation are observable.** Ingest execution metadata records
+  whether truncation occurred, whether a larger-budget retry was attempted and
+  succeeded, and the requested/final token budgets. CLI output now says
+  `analysis truncated` for this failure class instead of conflating it with an
+  unavailable analyzer.
+
 ## [v1.5.1] — 2026-06-25
 
 ### Changed

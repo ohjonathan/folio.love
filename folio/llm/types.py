@@ -118,6 +118,10 @@ class ProviderRuntimeSettings:
     allowed_endpoints: tuple[str, ...] = ()
     excluded_endpoints: tuple[str, ...] = ()
     require_store_false: bool = False
+    # Initial output-token budget for interaction-ingest analysis calls.
+    # Truncated responses may be retried at a larger budget, up to the
+    # interaction-analysis ceiling of 32768 tokens.
+    interaction_max_tokens: int = 8192
 
 
 @dataclass(frozen=True)

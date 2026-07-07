@@ -308,7 +308,7 @@ folio ingest ./transcripts/cto_interview.md \
 | `--llm-profile` | Override the configured LLM profile for this run |
 | `--note`, `-n` | Version note |
 
-The output is a structured Markdown interaction note containing: a summary, key findings (claims, data points, decisions, open questions), extracted entities as Obsidian wikilinks, grounded quotes with confidence scores, and a collapsed raw transcript. VTT and SRT sources are normalized by stripping cue numbers, headers, cue settings, and caption markup while preserving timestamps and speaker labels where present. If LLM analysis is unavailable, a degraded note is written with visible warning flags.
+The output is a structured Markdown interaction note containing: a summary, key findings (claims, data points, decisions, open questions), extracted entities as Obsidian wikilinks, grounded quotes with confidence scores, and a collapsed raw transcript. VTT and SRT sources are normalized by stripping cue numbers, headers, cue settings, and caption markup while preserving timestamps and speaker labels where present. If LLM analysis is unavailable, a degraded note is written with visible warning flags. A provider-truncated analysis is never accepted, even if it contains parseable JSON; exhausted retries write no partial findings and use a distinct **Analysis Truncated** warning.
 
 Re-ingesting the same source file increments the version rather than creating a duplicate. Identity is resolved by source path, then by content hash.
 
@@ -520,6 +520,10 @@ llm:
       primary: high_quality_anthropic
       fallbacks: [backup_google]
 
+providers:                           # Optional provider-specific runtime tuning
+  anthropic:
+    interaction_max_tokens: 16384   # Default 8192; integer from 1 through 32768
+
 conversion:
   image_dpi: 150                     # Slide image resolution (px/in)
   image_format: png
@@ -529,7 +533,7 @@ conversion:
   pptx_renderer: auto                # auto | libreoffice | powerpoint
 ```
 
-With no `folio.yaml`, Folio uses sensible defaults: output goes to `./library`, images render at 150 DPI, and analysis runs a single Anthropic-backed pass if `ANTHROPIC_API_KEY` is set.
+With no `folio.yaml`, Folio uses sensible defaults: output goes to `./library`, images render at 150 DPI, and analysis runs a single Anthropic-backed pass if `ANTHROPIC_API_KEY` is set. Interaction analysis uses an 8192-token response budget by default. When a provider reports truncation, Folio discards the response, retries that profile once with twice the configured `interaction_max_tokens` budget (up to 32768), then tries configured fallback profiles with their own provider budgets.
 
 | Environment Variable | Purpose |
 |---------------------|---------|

@@ -204,6 +204,9 @@ class TestIngestIntegration:
         assert fm["_llm_metadata"]["ingest"]["provider"] == "openai"
         assert fm["_llm_metadata"]["ingest"]["model"] == "gpt-5.4"
         assert fm["_llm_metadata"]["ingest"]["fallback_used"] is True
+        assert fm["_llm_metadata"]["ingest"]["truncation_detected"] is False
+        assert fm["_llm_metadata"]["ingest"]["truncation_escalation_attempted"] is False
+        assert fm["_llm_metadata"]["ingest"]["truncation_escalation_succeeded"] is False
         assert "expert-interview" in fm["tags"]
 
         body = result.output_path.read_text()
@@ -221,6 +224,89 @@ class TestIngestIntegration:
         assert entry["type"] == "interaction"
         assert entry["source_relative_path"].endswith("expert_interview.md")
         assert "source_type" not in entry
+
+    @patch("folio.ingest.analyze_interaction_text")
+    def test_ingest_preserves_truncation_state_in_result_note_and_metadata(
+        self,
+        mock_analyze,
+        tmp_path,
+    ):
+        library = _make_library(tmp_path)
+        source = tmp_path / "transcripts" / "client_meeting.txt"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(_fixture("client_meeting.txt"), source)
+
+        analysis = InteractionAnalysisResult(
+            warnings=["Every provider response was truncated."],
+            review_status="flagged",
+            review_flags=["analysis_truncated"],
+            llm_status="pending",
+            provider_name="openai",
+            model_name="gpt-5.4",
+            fallback_used=True,
+            interaction_requested_max_tokens=8192,
+            interaction_final_max_tokens=32768,
+            truncation_detected=True,
+            truncation_escalation_attempted=True,
+            truncation_escalation_succeeded=False,
+            provider_attempts=[
+                {
+                    "stage": "single",
+                    "provider": "openai",
+                    "model": "gpt-5.4",
+                    "max_tokens": 8192,
+                    "outcome": "truncated",
+                    "escalated": False,
+                },
+                {
+                    "stage": "single",
+                    "provider": "openai",
+                    "model": "gpt-5.4",
+                    "max_tokens": 16384,
+                    "outcome": "truncated",
+                    "escalated": True,
+                },
+            ],
+        )
+        mock_analyze.return_value = analysis
+
+        result = ingest_source(
+            FolioConfig(library_root=library),
+            source_path=source,
+            subtype="client_meeting",
+            event_date=date(2026, 3, 21),
+            client="ClientA",
+            engagement="DD Q1 2026",
+        )
+
+        assert result.llm_status == "pending"
+        assert result.review_status == "flagged"
+        assert result.review_flags == ["analysis_truncated"]
+
+        fm = _parse_frontmatter(result.output_path)
+        assert fm["review_flags"] == ["analysis_truncated"]
+        assert fm["_llm_metadata"]["ingest"] == {
+            "requested_profile": "default",
+            "profile": "default",
+            "provider": "openai",
+            "model": "gpt-5.4",
+            "extraction_method": "source_text",
+            "timestamp": fm["_llm_metadata"]["ingest"]["timestamp"],
+            "fallback_used": True,
+            "status": "pending",
+            "pass_strategy": "single_pass",
+            "interaction_requested_max_tokens": 8192,
+            "interaction_final_max_tokens": 32768,
+            "truncation_detected": True,
+            "truncation_escalation_attempted": True,
+            "truncation_escalation_succeeded": False,
+            "provider_attempts": analysis.provider_attempts,
+        }
+        body = result.output_path.read_text()
+        assert "> [!warning] Analysis Truncated" in body
+        assert "Analysis Unavailable" not in body
+        assert "Every provider response was truncated" not in body
+        assert "None captured" in body
 
     @patch("folio.ingest.analyze_interaction_text")
     def test_ingest_vtt_normalizes_cues_and_preserves_raw_source_provenance(self, mock_analyze, tmp_path):

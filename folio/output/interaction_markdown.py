@@ -36,7 +36,18 @@ def assemble_interaction(
     )
     lines.append("")
 
-    if analysis_result.llm_status != "executed":
+    if "analysis_truncated" in analysis_result.review_flags:
+        lines.extend(
+            [
+                "> [!warning] Analysis Truncated",
+                "> An LLM response reached its output-token limit, and no configured profile",
+                "> completed the analysis. The incomplete response was discarded; increase the",
+                "> provider's `interaction_max_tokens` setting or re-run `folio ingest` with a",
+                "> profile that supports a larger output budget.",
+                "",
+            ]
+        )
+    elif analysis_result.llm_status != "executed":
         lines.extend(
             [
                 "> [!warning] Analysis Unavailable",

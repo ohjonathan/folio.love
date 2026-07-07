@@ -40,6 +40,21 @@ llm:
       primary: anthropic_sonnet
       fallbacks: [openai_gpt4o]
 
+# Optional per-provider runtime tuning. All fields fall back to safe defaults;
+# only override what you need. `interaction_max_tokens` bounds each
+# interaction-ingest analysis response (default 8192; valid range 1..32768).
+# A provider-truncated response is discarded and retried once at twice this
+# budget, capped at 32768. If it is still truncated, Folio tries configured
+# fallback profiles using each provider's own budget. Exhaustion produces the
+# distinct `analysis_truncated` review flag and never preserves partial findings.
+providers:
+  anthropic:
+    interaction_max_tokens: 16384
+  # openai:
+  #   interaction_max_tokens: 16384
+  # google:
+  #   interaction_max_tokens: 8192
+
 conversion:
   image_dpi: 150
   image_format: png

@@ -22,13 +22,19 @@ def _make_source(path: Path, content: str = "Transcript content.") -> None:
     path.write_text(content)
 
 
-def _ingest_result(*, llm_status: str = "executed", review_status: str = "clean") -> IngestResult:
+def _ingest_result(
+    *,
+    llm_status: str = "executed",
+    review_status: str = "clean",
+    review_flags: list[str] | None = None,
+) -> IngestResult:
     return IngestResult(
         interaction_id="clienta_ddq126_interview_20260321_cto_interview_notes",
         output_path=Path("/tmp/output/2026-03-21_cto_interview_notes.md"),
         version=3,
         review_status=review_status,
         llm_status=llm_status,
+        review_flags=review_flags or [],
     )
 
 
@@ -138,6 +144,40 @@ class TestIngestCommand:
         assert result.exit_code == 0, result.output
         assert "analysis unavailable" in result.output
         assert "Review: flagged" in result.output
+
+    @patch("folio.cli.ingest_source")
+    def test_ingest_reports_truncated_output_distinctly(self, mock_ingest_source, tmp_path):
+        library = tmp_path / "library"
+        library.mkdir()
+        config_path = tmp_path / "folio.yaml"
+        _make_config(config_path, library)
+
+        source = tmp_path / "transcripts" / "client_meeting.txt"
+        _make_source(source)
+        mock_ingest_source.return_value = _ingest_result(
+            llm_status="pending",
+            review_status="flagged",
+            review_flags=["analysis_truncated"],
+        )
+
+        runner = CliRunner()
+        result = runner.invoke(
+            cli,
+            [
+                "--config",
+                str(config_path),
+                "ingest",
+                str(source),
+                "--type",
+                "client_meeting",
+                "--date",
+                "2026-03-21",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "analysis truncated" in result.output
+        assert "analysis unavailable" not in result.output
 
     def test_ingest_requires_type(self, tmp_path):
         library = tmp_path / "library"

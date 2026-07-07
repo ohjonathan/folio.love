@@ -70,6 +70,66 @@ def test_config_loads_defaults_block_when_providers_are_configured(tmp_path):
     assert config.providers["anthropic"].rate_limit_rpm == 12
 
 
+def test_config_provider_interaction_max_tokens_default_and_override(tmp_path):
+    config_path = tmp_path / "folio.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "library_root: ./library",
+                "providers:",
+                "  anthropic:",
+                "    interaction_max_tokens: 16384",
+            ]
+        )
+    )
+
+    config = FolioConfig.load(config_path)
+
+    # Configured provider picks up the override; others keep the safe default.
+    assert config.providers["anthropic"].interaction_max_tokens == 16384
+    assert config.providers["openai"].interaction_max_tokens == 8192
+
+
+@pytest.mark.parametrize("invalid_value", [0, 32769, True, 1.5, "8192"])
+def test_config_rejects_invalid_interaction_max_tokens(tmp_path, invalid_value):
+    config_path = tmp_path / "folio.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "library_root: ./library",
+                "providers:",
+                "  anthropic:",
+                f"    interaction_max_tokens: {invalid_value!r}",
+            ]
+        )
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="interaction_max_tokens must be an integer from 1 through 32768",
+    ):
+        FolioConfig.load(config_path)
+
+
+@pytest.mark.parametrize("valid_value", [1, 8192, 32768])
+def test_config_accepts_interaction_max_tokens_boundaries(tmp_path, valid_value):
+    config_path = tmp_path / "folio.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "library_root: ./library",
+                "providers:",
+                "  anthropic:",
+                f"    interaction_max_tokens: {valid_value}",
+            ]
+        )
+    )
+
+    config = FolioConfig.load(config_path)
+
+    assert config.providers["anthropic"].interaction_max_tokens == valid_value
+
+
 def test_ingest_resolution_precedence_cli_then_derive_then_defaults(tmp_path):
     source = tmp_path / "2026-04-17_workshop.md"
     source.write_text("# Workshop\n")

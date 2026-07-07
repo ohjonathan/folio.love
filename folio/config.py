@@ -295,6 +295,15 @@ class FolioConfig:
                 raise ValueError(
                     f"Provider '{pname}': max_attempts must be >= 1, got {settings.max_attempts}"
                 )
+            if (
+                isinstance(settings.interaction_max_tokens, bool)
+                or not isinstance(settings.interaction_max_tokens, int)
+                or not 1 <= settings.interaction_max_tokens <= 32768
+            ):
+                raise ValueError(
+                    f"Provider '{pname}': interaction_max_tokens must be an integer "
+                    f"from 1 through 32768, got {settings.interaction_max_tokens!r}"
+                )
             if settings.base_delay_seconds <= 0:
                 raise ValueError(
                     f"Provider '{pname}': base_delay_seconds must be > 0, got {settings.base_delay_seconds}"
@@ -536,6 +545,10 @@ class FolioConfig:
                     allowed_endpoints=tuple(pdata.get("allowed_endpoints", provider_defaults.allowed_endpoints)),
                     excluded_endpoints=tuple(pdata.get("excluded_endpoints", provider_defaults.excluded_endpoints)),
                     require_store_false=pdata.get("require_store_false", provider_defaults.require_store_false),
+                    interaction_max_tokens=pdata.get(
+                        "interaction_max_tokens",
+                        provider_defaults.interaction_max_tokens,
+                    ),
                 )
             elif isinstance(pdata, dict):
                 raise ValueError(
