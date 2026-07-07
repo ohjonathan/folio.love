@@ -21,6 +21,11 @@ mnt/
 
 # Tool artifacts
 .ontos/
+.llm-dev/*.env
+.llm-dev/neuralwatt.env
+.llm-dev/secrets.env
+.llm-dev/capability-runs/
+.llm-dev/goal-cards/
 
 # Temp review dirs
 .tmp-review-*/
