@@ -79,6 +79,7 @@ _MAX_CHUNKS = 5
 _CHUNK_TARGET_TOKENS = 6000
 _CHUNK_OVERLAP_TOKENS = 300
 _MAX_QUOTE_TOKENS_FOR_FUZZY_MATCH = 120
+_MAX_INTERACTION_OUTPUT_TOKENS = 32768
 
 _SUBTYPE_PROMPT_HINTS = {
     "client_meeting": "Emphasize decisions, asks, owners, and next steps.",
@@ -227,6 +228,12 @@ class InteractionAnalysisResult:
     provider_name: str | None = None
     model_name: str | None = None
     fallback_used: bool = False
+    interaction_requested_max_tokens: int | None = None
+    interaction_final_max_tokens: int | None = None
+    truncation_detected: bool = False
+    truncation_escalation_attempted: bool = False
+    truncation_escalation_succeeded: bool = False
+    provider_attempts: list[dict[str, Any]] = field(default_factory=list)
     speaker_stats: SpeakerStats | None = None
 
     def all_findings(self) -> list[InteractionFinding]:
@@ -245,6 +252,13 @@ class _ProviderRunResult:
     provider_name: str
     model_name: str
     fallback_used: bool
+    completed: bool
+    requested_max_tokens: int
+    final_max_tokens: int
+    truncation_detected: bool = False
+    escalation_attempted: bool = False
+    escalation_succeeded: bool = False
+    provider_attempts: tuple[dict[str, Any], ...] = ()
 
 
 def strip_leading_frontmatter(text: str) -> str:
@@ -302,12 +316,15 @@ def analyze_interaction_text(
             primary=(provider_name, model, api_key_env, base_url_env),
             fallback_profiles=fallback_profiles or [],
             all_provider_settings=all_provider_settings,
+            stage="single",
         )
         if execution is None:
             return _degraded_result(
                 "All configured ingest providers failed.",
                 pass_strategy="single_pass",
             )
+        if not execution.completed:
+            return _truncated_result(execution, pass_strategy="single_pass")
         try:
             parsed = _parse_json_object(execution.raw_text)
             result = _coerce_result(
@@ -316,12 +333,16 @@ def analyze_interaction_text(
                 pass_strategy="single_pass",
                 subtype=subtype,
             )
-            _apply_execution_metadata(result, execution)
+            _apply_execution_metadata(result, execution, analysis_completed=True)
             return result
         except ValueError as exc:
-            logger.warning("Malformed ingest LLM payload: %s", exc)
-            result = _degraded_result(str(exc), pass_strategy="single_pass")
-            _apply_execution_metadata(result, execution)
+            message = str(exc)
+            logger.warning("Malformed ingest LLM payload: %s", message)
+            result = _degraded_result(
+                message,
+                pass_strategy="single_pass",
+            )
+            _apply_execution_metadata(result, execution, analysis_completed=False)
             return result
 
     chunks = _chunk_text(normalized_text)
@@ -331,8 +352,8 @@ def analyze_interaction_text(
         )
 
     chunk_payloads: list[dict] = []
-    fallback_used = False
-    for chunk in chunks:
+    completed_executions: list[_ProviderRunResult] = []
+    for chunk_index, chunk in enumerate(chunks, start=1):
         system_prompt, user_prompt = _build_prompt(chunk, subtype)
         execution = _run_with_fallback(
             prompt=user_prompt,
@@ -340,18 +361,43 @@ def analyze_interaction_text(
             primary=(provider_name, model, api_key_env, base_url_env),
             fallback_profiles=fallback_profiles or [],
             all_provider_settings=all_provider_settings,
+            stage=f"chunk_{chunk_index}",
         )
         if execution is None:
-            return _degraded_result(
+            result = _degraded_result(
                 "All configured ingest providers failed.",
                 pass_strategy="chunked_reduce",
             )
-        fallback_used = fallback_used or execution.fallback_used
+            if completed_executions:
+                _apply_execution_metadata(
+                    result,
+                    _combine_execution_metadata(completed_executions),
+                    analysis_completed=False,
+                )
+            return result
+        completed_executions.append(execution)
+        if not execution.completed:
+            result = _truncated_result(execution, pass_strategy="chunked_reduce")
+            _apply_execution_metadata(
+                result,
+                _combine_execution_metadata(completed_executions),
+                analysis_completed=False,
+            )
+            return result
         try:
             chunk_payloads.append(_parse_json_object(execution.raw_text))
         except ValueError as exc:
             logger.warning("Malformed ingest chunk payload: %s", exc)
-            return _degraded_result(str(exc), pass_strategy="chunked_reduce")
+            result = _degraded_result(
+                str(exc),
+                pass_strategy="chunked_reduce",
+            )
+            _apply_execution_metadata(
+                result,
+                _combine_execution_metadata(completed_executions),
+                analysis_completed=False,
+            )
+            return result
 
     reduce_execution = _run_with_fallback(
         prompt=_REDUCE_USER_PROMPT_TEMPLATE.format(
@@ -361,13 +407,29 @@ def analyze_interaction_text(
         primary=(provider_name, model, api_key_env, base_url_env),
         fallback_profiles=fallback_profiles or [],
         all_provider_settings=all_provider_settings,
+        stage="reduce",
     )
     if reduce_execution is None:
-        return _degraded_result(
+        result = _degraded_result(
             "All configured ingest providers failed.",
             pass_strategy="chunked_reduce",
         )
-    fallback_used = fallback_used or reduce_execution.fallback_used
+        _apply_execution_metadata(
+            result,
+            _combine_execution_metadata(completed_executions),
+            analysis_completed=False,
+        )
+        return result
+    completed_executions.append(reduce_execution)
+    combined_execution = _combine_execution_metadata(completed_executions)
+    if not reduce_execution.completed:
+        result = _truncated_result(reduce_execution, pass_strategy="chunked_reduce")
+        _apply_execution_metadata(
+            result,
+            combined_execution,
+            analysis_completed=False,
+        )
+        return result
 
     try:
         parsed = _parse_json_object(reduce_execution.raw_text)
@@ -377,21 +439,34 @@ def analyze_interaction_text(
             pass_strategy="chunked_reduce",
             subtype=subtype,
         )
-        _apply_execution_metadata(result, reduce_execution, fallback_used=fallback_used)
+        _apply_execution_metadata(result, combined_execution, analysis_completed=True)
         return result
     except ValueError as exc:
-        logger.warning("Malformed ingest reduce payload: %s", exc)
-        result = _degraded_result(str(exc), pass_strategy="chunked_reduce")
-        _apply_execution_metadata(result, reduce_execution, fallback_used=fallback_used)
+        message = str(exc)
+        logger.warning("Malformed ingest reduce payload: %s", message)
+        result = _degraded_result(
+            message,
+            pass_strategy="chunked_reduce",
+        )
+        _apply_execution_metadata(
+            result,
+            combined_execution,
+            analysis_completed=False,
+        )
         return result
 
 
-def _degraded_result(message: str, *, pass_strategy: str) -> InteractionAnalysisResult:
+def _degraded_result(
+    message: str,
+    *,
+    pass_strategy: str,
+    review_flag: str = "analysis_unavailable",
+) -> InteractionAnalysisResult:
     return InteractionAnalysisResult(
         tags=[],
         warnings=[message],
         review_status="flagged",
-        review_flags=["analysis_unavailable"],
+        review_flags=[review_flag],
         extraction_confidence=None,
         grounding_summary=_empty_grounding_summary(),
         pass_strategy=pass_strategy,
@@ -399,15 +474,42 @@ def _degraded_result(message: str, *, pass_strategy: str) -> InteractionAnalysis
     )
 
 
+def _truncated_result(
+    execution: _ProviderRunResult,
+    *,
+    pass_strategy: str,
+) -> InteractionAnalysisResult:
+    result = _degraded_result(
+        (
+            "Interaction analysis remained truncated after retrying configured "
+            f"profiles up to {execution.final_max_tokens} output tokens; no partial "
+            "findings were saved. Review "
+            f"providers.{execution.provider_name}.interaction_max_tokens in folio.yaml."
+        ),
+        pass_strategy=pass_strategy,
+        review_flag="analysis_truncated",
+    )
+    _apply_execution_metadata(result, execution, analysis_completed=False)
+    return result
+
+
 def _apply_execution_metadata(
     result: InteractionAnalysisResult,
     execution: _ProviderRunResult,
     *,
-    fallback_used: bool | None = None,
+    analysis_completed: bool,
 ) -> None:
     result.provider_name = execution.provider_name
     result.model_name = execution.model_name
-    result.fallback_used = execution.fallback_used if fallback_used is None else fallback_used
+    result.fallback_used = execution.fallback_used
+    result.interaction_requested_max_tokens = execution.requested_max_tokens
+    result.interaction_final_max_tokens = execution.final_max_tokens
+    result.truncation_detected = execution.truncation_detected
+    result.truncation_escalation_attempted = execution.escalation_attempted
+    result.truncation_escalation_succeeded = (
+        analysis_completed and execution.escalation_succeeded
+    )
+    result.provider_attempts = [dict(attempt) for attempt in execution.provider_attempts]
 
 
 def _context_window_for_model(model_name: str) -> int:
@@ -434,6 +536,40 @@ def _build_prompt(source_text: str, subtype: str) -> tuple[str, str]:
     )
 
 
+def _combine_execution_metadata(
+    executions: list[_ProviderRunResult],
+) -> _ProviderRunResult:
+    """Combine sanitized execution facts across chunk and reduce calls."""
+
+    if not executions:
+        raise ValueError("At least one provider execution is required")
+    first = executions[0]
+    last = executions[-1]
+    return _ProviderRunResult(
+        raw_text=last.raw_text,
+        provider_name=last.provider_name,
+        model_name=last.model_name,
+        fallback_used=any(execution.fallback_used for execution in executions),
+        completed=all(execution.completed for execution in executions),
+        requested_max_tokens=first.requested_max_tokens,
+        final_max_tokens=last.final_max_tokens,
+        truncation_detected=any(
+            execution.truncation_detected for execution in executions
+        ),
+        escalation_attempted=any(
+            execution.escalation_attempted for execution in executions
+        ),
+        escalation_succeeded=any(
+            execution.escalation_succeeded for execution in executions
+        ),
+        provider_attempts=tuple(
+            attempt
+            for execution in executions
+            for attempt in execution.provider_attempts
+        ),
+    )
+
+
 def _run_with_fallback(
     *,
     prompt: str,
@@ -441,11 +577,34 @@ def _run_with_fallback(
     primary: tuple[str, str, str, str],
     fallback_profiles: list[FallbackProfileSpec],
     all_provider_settings: dict[str, ProviderRuntimeSettings],
+    stage: str,
 ) -> _ProviderRunResult | None:
-    attempts = [primary, *fallback_profiles]
-    for index, (provider_name, model, api_key_env, base_url_env) in enumerate(attempts):
+    profiles = [primary, *fallback_profiles]
+    provider_attempts: list[dict[str, Any]] = []
+    requested_max_tokens: int | None = None
+    truncation_detected = False
+    escalation_attempted = False
+    fallback_attempted = False
+    last_truncating_provider_name: str | None = None
+    last_truncating_model: str | None = None
+    last_truncating_max_tokens: int | None = None
+
+    for profile_index, (
+        provider_name,
+        model,
+        api_key_env,
+        base_url_env,
+    ) in enumerate(profiles):
+        fallback_attempted = fallback_attempted or profile_index > 0
         provider = get_provider(provider_name)
         settings = all_provider_settings.get(provider_name, ProviderRuntimeSettings())
+        configured_budget = settings.interaction_max_tokens
+        requested_max_tokens = (
+            configured_budget
+            if requested_max_tokens is None
+            else requested_max_tokens
+        )
+        retry_budget = min(configured_budget * 2, _MAX_INTERACTION_OUTPUT_TOKENS)
         limiter = RateLimiter(
             rpm_limit=settings.rate_limit_rpm,
             tpm_limit=settings.rate_limit_tpm,
@@ -455,40 +614,137 @@ def _run_with_fallback(
                 api_key_env=api_key_env,
                 base_url_env=base_url_env,
             )
-            output = execute_with_retry(
-                provider,
-                client,
+        except EndpointNotAllowedError:
+            raise
+        except Exception as exc:
+            provider.classify_error(exc)
+            provider_attempts.append(
+                {
+                    "stage": stage,
+                    "provider": provider_name,
+                    "model": model,
+                    "max_tokens": configured_budget,
+                    "outcome": "error",
+                    "escalated": False,
+                }
+            )
+            logger.warning(
+                "Ingest provider '%s/%s' failed to create a client: %s",
+                provider_name,
                 model,
-                ProviderInput(
-                    prompt=prompt,
-                    system_prompt=system_prompt,
-                    images=(),
-                    max_tokens=4096,
-                    temperature=0.0,
-                    require_store_false=settings.require_store_false,
-                ),
-                settings,
-                limiter,
+                exc,
+            )
+            continue
+
+        for attempt_index, max_tokens in enumerate(
+            (configured_budget, retry_budget)
+        ):
+            escalated = attempt_index == 1
+            if escalated:
+                escalation_attempted = True
+            try:
+                output = execute_with_retry(
+                    provider,
+                    client,
+                    model,
+                    ProviderInput(
+                        prompt=prompt,
+                        system_prompt=system_prompt,
+                        images=(),
+                        max_tokens=max_tokens,
+                        temperature=0.0,
+                        require_store_false=settings.require_store_false,
+                    ),
+                    settings,
+                    limiter,
+                )
+            except EndpointNotAllowedError:
+                raise
+            except Exception as exc:
+                provider.classify_error(exc)
+                provider_attempts.append(
+                    {
+                        "stage": stage,
+                        "provider": provider_name,
+                        "model": model,
+                        "max_tokens": max_tokens,
+                        "outcome": "error",
+                        "escalated": escalated,
+                    }
+                )
+                logger.warning(
+                    "Ingest provider '%s/%s' failed: %s",
+                    provider_name,
+                    model,
+                    exc,
+                )
+                break
+
+            if output.truncated:
+                truncation_detected = True
+                last_truncating_provider_name = provider_name
+                last_truncating_model = model
+                last_truncating_max_tokens = max_tokens
+                provider_attempts.append(
+                    {
+                        "stage": stage,
+                        "provider": provider_name,
+                        "model": model,
+                        "max_tokens": max_tokens,
+                        "outcome": "truncated",
+                        "escalated": escalated,
+                    }
+                )
+                logger.warning(
+                    "Ingest provider '%s/%s' truncated output at %s tokens.",
+                    provider_name,
+                    model,
+                    max_tokens,
+                )
+                continue
+
+            provider_attempts.append(
+                {
+                    "stage": stage,
+                    "provider": provider_name,
+                    "model": model,
+                    "max_tokens": max_tokens,
+                    "outcome": "completed",
+                    "escalated": escalated,
+                }
             )
             return _ProviderRunResult(
                 raw_text=output.raw_text,
                 provider_name=provider_name,
                 model_name=model,
-                fallback_used=index > 0,
+                fallback_used=profile_index > 0,
+                completed=True,
+                requested_max_tokens=requested_max_tokens,
+                final_max_tokens=max_tokens,
+                truncation_detected=truncation_detected,
+                escalation_attempted=escalation_attempted,
+                escalation_succeeded=escalated,
+                provider_attempts=tuple(provider_attempts),
             )
-        except EndpointNotAllowedError:
-            raise
-        except Exception as exc:
-            disposition = provider.classify_error(exc)
-            logger.warning(
-                "Ingest provider '%s/%s' failed: %s",
-                provider_name,
-                model,
-                exc,
-            )
-            if disposition.kind == "permanent":
-                continue
-            continue
+
+    if truncation_detected:
+        assert requested_max_tokens is not None
+        assert last_truncating_provider_name is not None
+        assert last_truncating_model is not None
+        assert last_truncating_max_tokens is not None
+        return _ProviderRunResult(
+            raw_text="",
+            provider_name=last_truncating_provider_name,
+            model_name=last_truncating_model,
+            fallback_used=fallback_attempted,
+            completed=False,
+            requested_max_tokens=requested_max_tokens,
+            final_max_tokens=last_truncating_max_tokens,
+            truncation_detected=True,
+            escalation_attempted=escalation_attempted,
+            escalation_succeeded=False,
+            provider_attempts=tuple(provider_attempts),
+        )
     return None
 
 

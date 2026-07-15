@@ -293,6 +293,335 @@ class TestAnalyzeInteractionText:
 
     @patch("folio.pipeline.interaction_analysis.get_provider")
     @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_single_pass_uses_configured_interaction_max_tokens(
+        self, mock_execute, mock_get_provider
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        mock_execute.return_value = ProviderOutput(
+            raw_text=_analysis_payload(),
+            provider_name="fake",
+            model_name="model-x",
+            usage=TokenUsage(total_tokens=42),
+        )
+
+        analyze_interaction_text(
+            "Jane Smith: We reduced downtime from 12 hours to 2 hours in one quarter.",
+            "client_meeting",
+            provider_name="fake",
+            model="model-x",
+            all_provider_settings={
+                "fake": ProviderRuntimeSettings(interaction_max_tokens=16384)
+            },
+        )
+
+        provider_input = mock_execute.call_args.args[3]
+        assert provider_input.max_tokens == 16384
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_parseable_truncated_responses_are_discarded_without_partial_findings(
+        self, mock_execute, mock_get_provider
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        mock_execute.side_effect = [
+            ProviderOutput(
+                raw_text=_analysis_payload(),
+                truncated=True,
+                provider_name="fake",
+                model_name="model-x",
+                usage=TokenUsage(total_tokens=16384),
+            ),
+            ProviderOutput(
+                raw_text=_analysis_payload(),
+                truncated=True,
+                provider_name="fake",
+                model_name="model-x",
+                usage=TokenUsage(total_tokens=32768),
+            ),
+        ]
+
+        with patch.object(
+            interaction_analysis_module, "_parse_json_object"
+        ) as mock_parse:
+            result = analyze_interaction_text(
+                "Some dense transcript content that overflows the output budget.",
+                "client_meeting",
+                provider_name="fake",
+                model="model-x",
+                all_provider_settings={
+                    "fake": ProviderRuntimeSettings(interaction_max_tokens=16384)
+                },
+            )
+
+        mock_parse.assert_not_called()
+
+        assert result.llm_status == "pending"
+        assert result.review_status == "flagged"
+        assert result.review_flags == ["analysis_truncated"]
+        assert result.summary == ""
+        assert result.all_findings() == []
+        assert result.notable_quotes == []
+        assert "no partial findings were saved" in result.warnings[0]
+        assert "interaction_max_tokens" in result.warnings[0]
+        assert [call.args[3].max_tokens for call in mock_execute.call_args_list] == [
+            16384,
+            32768,
+        ]
+        assert result.interaction_requested_max_tokens == 16384
+        assert result.interaction_final_max_tokens == 32768
+        assert result.truncation_detected is True
+        assert result.truncation_escalation_attempted is True
+        assert result.truncation_escalation_succeeded is False
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_single_pass_retries_once_at_double_budget_and_succeeds(
+        self, mock_execute, mock_get_provider
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text="discard me", truncated=True),
+            ProviderOutput(raw_text=_analysis_payload()),
+        ]
+
+        result = analyze_interaction_text(
+            "Jane Smith: We reduced downtime from 12 hours to 2 hours in one quarter.",
+            "client_meeting",
+            provider_name="fake",
+            model="model-x",
+            all_provider_settings={
+                "fake": ProviderRuntimeSettings(interaction_max_tokens=8192)
+            },
+        )
+
+        assert result.llm_status == "executed"
+        assert [call.args[3].max_tokens for call in mock_execute.call_args_list] == [
+            8192,
+            16384,
+        ]
+        assert result.interaction_requested_max_tokens == 8192
+        assert result.interaction_final_max_tokens == 16384
+        assert result.truncation_detected is True
+        assert result.truncation_escalation_attempted is True
+        assert result.truncation_escalation_succeeded is True
+        assert [attempt["outcome"] for attempt in result.provider_attempts] == [
+            "truncated",
+            "completed",
+        ]
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_nontruncated_malformed_retry_preserves_unavailable_semantics(
+        self, mock_execute, mock_get_provider
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text="partial", truncated=True),
+            ProviderOutput(raw_text='{"summary": "malformed"'),
+        ]
+
+        result = analyze_interaction_text(
+            "Transcript with dense content.",
+            "internal_sync",
+            provider_name="fake",
+            model="model-x",
+        )
+
+        assert result.review_flags == ["analysis_unavailable"]
+        assert result.llm_status == "pending"
+        assert result.truncation_detected is True
+        assert result.truncation_escalation_succeeded is False
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_ceiling_budget_still_retries_once_before_exhaustion(
+        self, mock_execute, mock_get_provider
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True),
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True),
+        ]
+
+        result = analyze_interaction_text(
+            "A transcript whose structured analysis is too large.",
+            "workshop",
+            provider_name="fake",
+            model="model-x",
+            all_provider_settings={
+                "fake": ProviderRuntimeSettings(interaction_max_tokens=32768)
+            },
+        )
+
+        assert [call.args[3].max_tokens for call in mock_execute.call_args_list] == [
+            32768,
+            32768,
+        ]
+        assert result.review_flags == ["analysis_truncated"]
+        assert result.interaction_final_max_tokens == 32768
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_truncation_advances_to_fallback_with_its_own_budget(
+        self, mock_execute, mock_get_provider
+    ):
+        mock_get_provider.side_effect = lambda name: _FakeProvider(provider_name=name)
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text="primary partial", truncated=True),
+            ProviderOutput(raw_text="primary partial again", truncated=True),
+            ProviderOutput(raw_text=_analysis_payload()),
+        ]
+
+        result = analyze_interaction_text(
+            "Jane Smith: We reduced downtime from 12 hours to 2 hours in one quarter.",
+            "expert_interview",
+            provider_name="primary",
+            model="primary-model",
+            fallback_profiles=[("backup", "backup-model", "", "")],
+            all_provider_settings={
+                "primary": ProviderRuntimeSettings(interaction_max_tokens=4096),
+                "backup": ProviderRuntimeSettings(interaction_max_tokens=12000),
+            },
+        )
+
+        assert result.llm_status == "executed"
+        assert result.fallback_used is True
+        assert result.provider_name == "backup"
+        assert result.model_name == "backup-model"
+        assert [call.args[3].max_tokens for call in mock_execute.call_args_list] == [
+            4096,
+            8192,
+            12000,
+        ]
+        assert [attempt["provider"] for attempt in result.provider_attempts] == [
+            "primary",
+            "primary",
+            "backup",
+        ]
+        assert result.interaction_final_max_tokens == 12000
+        assert result.truncation_escalation_succeeded is False
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_error_only_fallback_does_not_replace_terminal_truncation_attribution(
+        self, mock_execute, mock_get_provider
+    ):
+        mock_get_provider.side_effect = lambda name: _FakeProvider(provider_name=name)
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text="primary partial", truncated=True),
+            ProviderOutput(raw_text="primary partial again", truncated=True),
+            RuntimeError("backup call failed"),
+        ]
+
+        result = analyze_interaction_text(
+            "A transcript whose primary analysis truncates before backup fails.",
+            "internal_sync",
+            provider_name="primary",
+            model="primary-model",
+            fallback_profiles=[("backup", "backup-model", "", "")],
+            all_provider_settings={
+                "primary": ProviderRuntimeSettings(interaction_max_tokens=6000),
+                "backup": ProviderRuntimeSettings(interaction_max_tokens=10000),
+            },
+        )
+
+        assert result.review_flags == ["analysis_truncated"]
+        assert result.provider_name == "primary"
+        assert result.model_name == "primary-model"
+        assert result.interaction_final_max_tokens == 12000
+        assert "providers.primary.interaction_max_tokens" in result.warnings[0]
+        assert result.provider_attempts[-1] == {
+            "stage": "single",
+            "provider": "backup",
+            "model": "backup-model",
+            "max_tokens": 10000,
+            "outcome": "error",
+            "escalated": False,
+        }
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_client_error_fallback_retains_last_truncating_attempt(
+        self, mock_execute, mock_get_provider
+    ):
+        primary = _FakeProvider(provider_name="primary")
+        backup = _FakeProvider(provider_name="backup")
+        mock_get_provider.side_effect = [primary, backup]
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text="primary partial", truncated=True),
+            ProviderOutput(raw_text="primary partial again", truncated=True),
+        ]
+
+        with patch.object(
+            backup,
+            "create_client",
+            side_effect=RuntimeError("backup client failed"),
+        ):
+            result = analyze_interaction_text(
+                "A transcript whose primary analysis truncates before backup fails.",
+                "internal_sync",
+                provider_name="primary",
+                model="primary-model",
+                fallback_profiles=[("backup", "backup-model", "", "")],
+                all_provider_settings={
+                    "primary": ProviderRuntimeSettings(interaction_max_tokens=6000),
+                    "backup": ProviderRuntimeSettings(interaction_max_tokens=10000),
+                },
+            )
+
+        assert mock_execute.call_count == 2
+        assert result.review_flags == ["analysis_truncated"]
+        assert result.provider_name == "primary"
+        assert result.model_name == "primary-model"
+        assert result.interaction_final_max_tokens == 12000
+        assert "providers.primary.interaction_max_tokens" in result.warnings[0]
+        assert result.provider_attempts[-1]["provider"] == "backup"
+        assert result.provider_attempts[-1]["outcome"] == "error"
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_all_fallback_profiles_truncated_returns_distinct_flag(
+        self, mock_execute, mock_get_provider
+    ):
+        mock_get_provider.side_effect = lambda name: _FakeProvider(provider_name=name)
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True)
+            for _ in range(4)
+        ]
+
+        result = analyze_interaction_text(
+            "A transcript whose analysis cannot complete on any configured profile.",
+            "internal_sync",
+            provider_name="primary",
+            model="primary-model",
+            fallback_profiles=[("backup", "backup-model", "", "")],
+            all_provider_settings={
+                "primary": ProviderRuntimeSettings(interaction_max_tokens=5000),
+                "backup": ProviderRuntimeSettings(interaction_max_tokens=12000),
+            },
+        )
+
+        assert result.review_flags == ["analysis_truncated"]
+        assert result.llm_status == "pending"
+        assert result.fallback_used is True
+        assert result.all_findings() == []
+        assert [call.args[3].max_tokens for call in mock_execute.call_args_list] == [
+            5000,
+            10000,
+            12000,
+            24000,
+        ]
+        assert result.provider_attempts[-1] == {
+            "stage": "single",
+            "provider": "backup",
+            "model": "backup-model",
+            "max_tokens": 24000,
+            "outcome": "truncated",
+            "escalated": True,
+        }
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
     def test_short_quote_requires_exact_match(self, mock_execute, mock_get_provider):
         provider = _FakeProvider()
         mock_get_provider.return_value = provider
@@ -514,6 +843,175 @@ class TestAnalyzeInteractionText:
         assert "BEGIN_CHUNK_ANALYSES" in reduce_input.prompt
         assert reduce_input.system_prompt is not None
         assert "merging chunk-level interaction analyses" in reduce_input.system_prompt.lower()
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_chunk_call_retries_truncation_then_reduce_completes(
+        self, mock_execute, mock_get_provider, monkeypatch
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        monkeypatch.setattr(
+            "folio.pipeline.interaction_analysis._context_window_for_model",
+            lambda _: 1,
+        )
+        monkeypatch.setattr(
+            "folio.pipeline.interaction_analysis._chunk_text",
+            lambda _: ["chunk one", "chunk two"],
+        )
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True),
+            ProviderOutput(raw_text=_analysis_payload()),
+            ProviderOutput(raw_text=_analysis_payload()),
+            ProviderOutput(raw_text=_analysis_payload()),
+        ]
+
+        result = analyze_interaction_text(
+            "A transcript long enough to use the chunked path.",
+            "expert_interview",
+            provider_name="fake",
+            model="model-x",
+            all_provider_settings={
+                "fake": ProviderRuntimeSettings(interaction_max_tokens=7000)
+            },
+        )
+
+        assert result.llm_status == "executed"
+        assert result.pass_strategy == "chunked_reduce"
+        assert [call.args[3].max_tokens for call in mock_execute.call_args_list] == [
+            7000,
+            14000,
+            7000,
+            7000,
+        ]
+        assert [attempt["stage"] for attempt in result.provider_attempts] == [
+            "chunk_1",
+            "chunk_1",
+            "chunk_2",
+            "reduce",
+        ]
+        assert result.truncation_detected is True
+        assert result.truncation_escalation_succeeded is True
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_exhausted_chunk_truncation_stops_before_reduce_without_partial_findings(
+        self, mock_execute, mock_get_provider, monkeypatch
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        monkeypatch.setattr(
+            "folio.pipeline.interaction_analysis._context_window_for_model",
+            lambda _: 1,
+        )
+        monkeypatch.setattr(
+            "folio.pipeline.interaction_analysis._chunk_text",
+            lambda _: ["chunk one", "chunk two"],
+        )
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text=_analysis_payload()),
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True),
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True),
+        ]
+
+        result = analyze_interaction_text(
+            "A transcript long enough to use the chunked path.",
+            "expert_interview",
+            provider_name="fake",
+            model="model-x",
+        )
+
+        assert mock_execute.call_count == 3
+        assert result.llm_status == "pending"
+        assert result.review_flags == ["analysis_truncated"]
+        assert result.all_findings() == []
+        assert result.notable_quotes == []
+        assert [attempt["stage"] for attempt in result.provider_attempts] == [
+            "chunk_1",
+            "chunk_2",
+            "chunk_2",
+        ]
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_reduce_call_retries_truncation_at_double_budget(
+        self, mock_execute, mock_get_provider, monkeypatch
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        monkeypatch.setattr(
+            "folio.pipeline.interaction_analysis._context_window_for_model",
+            lambda _: 1,
+        )
+        monkeypatch.setattr(
+            "folio.pipeline.interaction_analysis._chunk_text",
+            lambda _: ["chunk one", "chunk two"],
+        )
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text=_analysis_payload()),
+            ProviderOutput(raw_text=_analysis_payload()),
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True),
+            ProviderOutput(raw_text=_analysis_payload()),
+        ]
+
+        result = analyze_interaction_text(
+            "A transcript long enough to use the chunked path.",
+            "expert_interview",
+            provider_name="fake",
+            model="model-x",
+            all_provider_settings={
+                "fake": ProviderRuntimeSettings(interaction_max_tokens=9000)
+            },
+        )
+
+        assert result.llm_status == "executed"
+        assert [call.args[3].max_tokens for call in mock_execute.call_args_list] == [
+            9000,
+            9000,
+            9000,
+            18000,
+        ]
+        assert [attempt["stage"] for attempt in result.provider_attempts][-2:] == [
+            "reduce",
+            "reduce",
+        ]
+        assert result.interaction_final_max_tokens == 18000
+        assert result.truncation_escalation_succeeded is True
+
+    @patch("folio.pipeline.interaction_analysis.get_provider")
+    @patch("folio.pipeline.interaction_analysis.execute_with_retry")
+    def test_exhausted_reduce_truncation_discards_all_chunk_findings(
+        self, mock_execute, mock_get_provider, monkeypatch
+    ):
+        mock_get_provider.return_value = _FakeProvider()
+        monkeypatch.setattr(
+            "folio.pipeline.interaction_analysis._context_window_for_model",
+            lambda _: 1,
+        )
+        monkeypatch.setattr(
+            "folio.pipeline.interaction_analysis._chunk_text",
+            lambda _: ["chunk one", "chunk two"],
+        )
+        mock_execute.side_effect = [
+            ProviderOutput(raw_text=_analysis_payload()),
+            ProviderOutput(raw_text=_analysis_payload()),
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True),
+            ProviderOutput(raw_text=_analysis_payload(), truncated=True),
+        ]
+
+        result = analyze_interaction_text(
+            "A transcript long enough to use the chunked path.",
+            "expert_interview",
+            provider_name="fake",
+            model="model-x",
+        )
+
+        assert mock_execute.call_count == 4
+        assert result.llm_status == "pending"
+        assert result.review_status == "flagged"
+        assert result.review_flags == ["analysis_truncated"]
+        assert result.summary == ""
+        assert result.all_findings() == []
+        assert result.notable_quotes == []
+        assert result.provider_attempts[-1]["stage"] == "reduce"
+        assert result.provider_attempts[-1]["outcome"] == "truncated"
 
     @patch("folio.pipeline.interaction_analysis.get_provider")
     @patch("folio.pipeline.interaction_analysis.execute_with_retry")

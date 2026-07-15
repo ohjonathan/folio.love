@@ -617,7 +617,10 @@ def ingest(
         f"  Version: {result.version} | ID: {result.interaction_id} | Review: {result.review_status}"
     )
     if result.degraded:
-        click.echo("  ⚠ analysis unavailable")
+        if "analysis_truncated" in result.review_flags:
+            click.echo("  ⚠ analysis truncated")
+        else:
+            click.echo("  ⚠ analysis unavailable")
 
 
 @cli.command("ingest-email")

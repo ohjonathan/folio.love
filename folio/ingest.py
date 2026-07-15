@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -57,6 +57,7 @@ class IngestResult:
     version: int
     review_status: str
     llm_status: str
+    review_flags: list[str] = field(default_factory=list)
 
     @property
     def degraded(self) -> bool:
@@ -280,6 +281,12 @@ def ingest_source(
             "fallback_used": analysis_result.fallback_used,
             "status": analysis_result.llm_status,
             "pass_strategy": analysis_result.pass_strategy,
+            "interaction_requested_max_tokens": analysis_result.interaction_requested_max_tokens,
+            "interaction_final_max_tokens": analysis_result.interaction_final_max_tokens,
+            "truncation_detected": analysis_result.truncation_detected,
+            "truncation_escalation_attempted": analysis_result.truncation_escalation_attempted,
+            "truncation_escalation_succeeded": analysis_result.truncation_escalation_succeeded,
+            "provider_attempts": list(analysis_result.provider_attempts),
         }
     }
 
@@ -351,6 +358,7 @@ def ingest_source(
         version=version_info.version,
         review_status=analysis_result.review_status,
         llm_status=analysis_result.llm_status,
+        review_flags=list(analysis_result.review_flags),
     )
 
 

@@ -113,3 +113,46 @@ def test_empty_action_bucket_omits_action_header():
 
     assert "### Next Steps" not in markdown
     assert "### Action Items" not in markdown
+
+
+def test_truncated_analysis_renders_distinct_warning():
+    result = InteractionAnalysisResult(
+        review_status="flagged",
+        review_flags=["analysis_truncated"],
+        llm_status="pending",
+    )
+
+    markdown = assemble_interaction(
+        title="Internal Sync",
+        frontmatter="---\nid: test\n---",
+        source_display_path="../../../transcripts/sync.txt",
+        version_info=_version_info(),
+        analysis_result=result,
+        raw_transcript="A dense transcript.",
+        subtype="internal_sync",
+    )
+
+    assert "> [!warning] Analysis Truncated" in markdown
+    assert "Analysis Unavailable" not in markdown
+    assert "incomplete response was discarded" in markdown
+
+
+def test_ordinary_degraded_analysis_keeps_unavailable_warning():
+    result = InteractionAnalysisResult(
+        review_status="flagged",
+        review_flags=["analysis_unavailable"],
+        llm_status="pending",
+    )
+
+    markdown = assemble_interaction(
+        title="Internal Sync",
+        frontmatter="---\nid: test\n---",
+        source_display_path="../../../transcripts/sync.txt",
+        version_info=_version_info(),
+        analysis_result=result,
+        raw_transcript="A transcript.",
+        subtype="internal_sync",
+    )
+
+    assert "> [!warning] Analysis Unavailable" in markdown
+    assert "Analysis Truncated" not in markdown
