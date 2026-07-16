@@ -104,5 +104,5 @@ what the provider-limited board missed, not as a current claim.
 
 Local follow-up validation is green at 2373 passed, 5 skipped on Python 3.10,
 3.13, and 3.14, plus clean-wheel PPTX extraction. The aggregate gate passes
-20/20. Draft-PR-only and strict-P3 limitations remain unchanged; pushed-commit
-CI evidence is the remaining code-readiness handoff check.
+20/20, and GitHub Actions passes on Python 3.10 and 3.13 for code-bearing commit
+`7161eed`. Draft-PR-only and strict-P3 limitations remain unchanged.

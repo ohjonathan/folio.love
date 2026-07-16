@@ -49,6 +49,10 @@ that exception and points to the preserved Codex task.
 | 23 | `scripts/llm-dev gate-preflight frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml --all` | 0 | All 20 cardinality and gate-prerequisite checks passed, including full tests and clean-wheel PPTX extraction. |
 | 24 | Independent read-only final diff audit | 0 | No code/security/scope/test blocker. Corrected two docs from generic “unreadable” to precise “stat-failed” and refreshed the already-open PR handoff row. |
 | 25 | Final `git diff --check` and scope-category rerun | 0 | Whitespace clean; scope and secret checks passed 2/2 after final documentation edits. |
+| 26 | `git commit -m "fix: address v1.6 falsification findings"` | 0 | Created code-bearing follow-up commit `7161eed`. |
+| 27 | `git push origin codex/folio-latest-model-policy-v1-6-0` | 0 | Updated draft PR #88 from `47ea08d` to `7161eed`. |
+| 28 | Updated PR #88 body through the GitHub connector | 0 | Added finding adjudication, 2373/5 matrix, 20/20 gate, and preserved draft/reviewer-thread boundaries. |
+| 29 | GitHub Actions run `29506591868` | 0 | `pytest (3.10)` and `pytest (3.13)` both completed with conclusion `success`. |
 
 ## Preserved adjudication
 
@@ -63,5 +67,5 @@ that exception and points to the preserved Codex task.
 
 ## Remaining actions
 
-Push the existing draft-PR branch and verify GitHub Actions. Do not merge,
-publish, or close issue #82.
+The implementation handoff is complete for draft PR review. Do not merge,
+publish, or close issue #82 without the maintainer's review and release action.

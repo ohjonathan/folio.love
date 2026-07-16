@@ -12,7 +12,7 @@ generated_by: codex
 **Run date:** 2026-07-16
 **Branch:** `codex/folio-latest-model-policy-v1-6-0`
 **Pull request:** #88
-**Implementation gate:** **AGGREGATE PASS — PR CI pending**
+**Implementation gate:** **PASS FOR DRAFT PR REVIEW**
 **Strict lifecycle gate:** **WARNING / INCOMPLETE — unchanged**
 
 ## Answer-first result
@@ -54,6 +54,7 @@ merge, tag, release, PyPI publication, or issue closure.
 | Scope gate | `scripts/llm-dev gate-preflight ... --category scope` | PASS — 2/2 after generated-artifact cleanup |
 | Aggregate release gate | `scripts/llm-dev gate-preflight ... --all` | PASS — 20/20 |
 | Independent final diff audit | Read-only sub-agent audit plus focused rerun | PASS — no code, security, scope, or test-adequacy blocker; two documentation labels corrected |
+| GitHub Actions on code-bearing commit `7161eed` | Run `29506591868` | PASS — Python 3.10 and 3.13 jobs both completed successfully |
 
 ## Security and compatibility result
 
@@ -65,9 +66,9 @@ merge, tag, release, PyPI publication, or issue closure.
 - Retired/deprecated suggestions are advisory and capped; no automatic model
   upgrade was introduced.
 
-## Pending handoff checks
+## Handoff boundary
 
-- Commit and push the corrected tree to draft PR #88.
-- Verify Python 3.10/3.13 GitHub Actions on the pushed commit.
-
-The PR must remain draft for Jonathan Oh's review.
+The corrected tree is committed and pushed to draft PR #88. Aggregate local
+gates and code-bearing-commit CI are green. The PR must remain draft for
+Jonathan Oh's review; no merge, tag, release, PyPI publication, or direct issue
+closure is authorized.

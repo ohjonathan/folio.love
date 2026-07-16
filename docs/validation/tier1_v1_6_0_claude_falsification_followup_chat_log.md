@@ -47,5 +47,5 @@ task.
    portions were retained as explicit adjudications with provider/spec evidence,
    not silently omitted.
 7. No request was made to reply to or resolve GitHub review threads, so the code
-   update will be pushed for reviewer re-evaluation without impersonating
-   reviewer closure.
+   update was pushed for reviewer re-evaluation without impersonating reviewer
+   closure. Both GitHub Actions jobs passed on the code-bearing commit.

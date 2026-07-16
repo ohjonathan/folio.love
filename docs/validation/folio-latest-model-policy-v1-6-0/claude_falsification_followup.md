@@ -4,7 +4,7 @@ deliverable_id: folio-latest-model-policy-v1-6-0
 phase: post-D.6
 role: external-falsification-followup
 family: claude
-status: aggregate_gate_pass_pending_ci
+status: complete_for_draft_pr_review
 provider_limited_fallback: false
 canonical_p3_evidence: false
 ---
@@ -86,4 +86,5 @@ commit and this evidence.
 Manifest conformance passed 4/4 and the final llm-dev aggregate preflight
 passed all 20 checks, including full tests, clean-wheel PPTX extraction, scope,
 secret hygiene, cardinality, and lifecycle-artifact prerequisites. GitHub CI on
-the pushed follow-up commit remains the external handoff check.
+code-bearing commit `7161eed` also passed both Actions jobs: Python 3.10 and
+Python 3.13. The PR remains draft for maintainer review.
