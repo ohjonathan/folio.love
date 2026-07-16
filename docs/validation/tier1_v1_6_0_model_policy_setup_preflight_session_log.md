@@ -69,6 +69,11 @@ chat-log artifact records that limitation and the decision trail.
 | 41 | Changed the wheel validation script's default interpreter to the checked project `.venv` interpreter and added an executable precondition | N/A | This removes host-interpreter ambiguity while preserving explicit `PYTHON=...` overrides. |
 | 42 | `bash tests/validation/verify_v1_6_plain_install_pptx.sh` with approved network access | 0 | The corrected script built and installed the wheel in a fresh environment and printed `plain-install-pptx: PASS`. |
 | 43 | `scripts/llm-dev gate-preflight frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml --all` with approved network access | 0 | Final result: all 20 cardinality and gate-prerequisite checks passed, including the full suite and clean-wheel PPTX extraction. |
+| 44 | Opened draft PR #88 and inspected GitHub Actions run 29476291331 | 1 | Both Python 3.10 and 3.13 jobs installed successfully, then reported the same five test failures. Ubuntu correctly rejected PPTX command preflight because no selected Office renderer was installed; five legacy tests had mocked conversion but not the new dependency boundary. |
+| 45 | Added command-preflight isolation to the five retry/output tests | N/A | Production preflight and its dedicated coverage were unchanged. Only tests whose subject was mocked converter behavior bypass the unrelated renderer prerequisite. |
+| 46 | Exact five failed CI node IDs on Python 3.14 | 0 | 5 passed in 0.13s. |
+| 47 | Same five node IDs on Python 3.10 and Python 3.13 | 0 | 5 passed in 0.19s and 5 passed in 0.20s, respectively. |
+| 48 | `./.venv/bin/python -m pytest tests/ -q` | 0 | Post-CI-fix full result: 2358 passed, 5 skipped in 20.73s on Python 3.14.6. |
 
 ## Failure analysis
 
@@ -90,6 +95,17 @@ generated degraded note therefore lacked `[[Alice Chen]]`, yielding:
 
 The fixture now bypasses command preflight explicitly; dedicated v1.6 tests
 cover real run/skip/fail orchestration and zero-call guarantees.
+
+### Linux renderer-preflight fixture isolation
+
+The first draft-PR CI run failed five legacy CLI tests on both Ubuntu jobs.
+Their mocked converters were never reached because the new command preflight
+correctly detected that the runner had neither the configured PowerPoint
+renderer nor LibreOffice. The tests cover diagram summary output and batch
+restart/retry behavior, not renderer availability. They now isolate
+`_run_command_preflight` exactly as other mocked command-boundary fixtures do.
+The five failures passed on Python 3.10, 3.13, and 3.14, followed by a complete
+green local suite. Dedicated dependency and renderer matrices remain active.
 
 ### Python 3.10 collection failure
 

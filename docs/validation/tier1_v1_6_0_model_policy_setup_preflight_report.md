@@ -113,6 +113,12 @@ truncation scenarios remained part of the full regression suite.
    to the repository's prepared `.venv` interpreter, validates that selection,
    and preserves explicit interpreter overrides. The corrected clean-wheel
    check and the complete 20-gate matrix both pass.
+10. The first draft-PR CI run exposed five Linux-only fixture failures: legacy
+    tests mocked conversion but allowed the new command preflight to reject the
+    runner's missing Office renderer first. Those tests now isolate the
+    preflight boundary because their subjects are retry cadence and CLI output.
+    All five pass on Python 3.10, 3.13, and 3.14, and the post-fix full local
+    suite remains `2358 passed, 5 skipped`.
 
 No acceptance criterion was weakened to make these checks pass.
 

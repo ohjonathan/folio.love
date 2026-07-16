@@ -532,7 +532,9 @@ class TestConvertCliDiagramFlags:
             diagram_retry_candidates=[(35, "provider_failure")],
         )
         mock_cls.return_value = mock_conv
-        result = self._runner().invoke(cli, ["convert", str(src)])
+        report = SimpleNamespace(ready=True, llm_mode="run", checks=())
+        with patch("folio.cli._run_command_preflight", return_value=report):
+            result = self._runner().invoke(cli, ["convert", str(src)])
         assert result.exit_code == 0
         assert "Diagram retry candidates:" in result.output
         assert "- slide 35: provider_failure" in result.output

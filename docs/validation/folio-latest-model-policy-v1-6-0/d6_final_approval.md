@@ -47,6 +47,7 @@ strict-P3 certification.
 | Python 3.14 | PASS | 2358 passed, 5 skipped. |
 | Clean base-wheel PPTX extraction | PASS | Corrected-tree network-enabled final rerun printed `plain-install-pptx: PASS`; sandbox DNS failure is preserved in the session log. |
 | Full aggregate preflight | PASS | The final committed-tree candidate passed all 20 cardinality and gate-prerequisite checks after removing host-interpreter ambiguity from the wheel smoke. |
+| CI failure reproduction | PASS | Five Linux fixture failures were isolated to mocked-conversion tests that did not bypass renderer preflight; the corrected nodes pass on Python 3.10, 3.13, and 3.14, followed by a green full local suite. |
 | Manifest conformance | PASS | Schema, P3 declaration, six gate categories, and artifact placeholders pass 4/4. |
 | Focused/cardinality checks | PASS | Doctor/setup, preflight suppression, model policy, version/PPTX dependency, and quartet checks pass. |
 | Changed-path scope | PASS | Review verifiers and the final aggregate preflight found no path outside manifest scope. |

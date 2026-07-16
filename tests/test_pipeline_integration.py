@@ -938,7 +938,8 @@ class TestBatchBehavior:
         mock_result.deck_id = "test"
         mock_result.cache_stats = None
 
-        with patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
              patch("folio.converter.FolioConverter.convert", return_value=mock_result):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])
@@ -974,7 +975,8 @@ class TestBatchBehavior:
                 raise NormalizationError("PowerPoint conversion failed: error number -9074")
             return mock_result
 
-        with patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
              patch("folio.converter.FolioConverter.convert", side_effect=mock_convert):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])
@@ -994,7 +996,8 @@ class TestBatchBehavior:
         def mock_convert(**kwargs):
             raise NormalizationError("PowerPoint conversion failed: error number -9074")
 
-        with patch("folio.cli._restart_powerpoint"), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint"), \
              patch("folio.converter.FolioConverter.convert", side_effect=mock_convert):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])
@@ -1140,7 +1143,8 @@ class TestBatchBehavior:
         def mock_convert(**kwargs):
             raise NormalizationError("unknown error")
 
-        with patch("folio.cli._restart_powerpoint"), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint"), \
              patch("folio.converter.FolioConverter.convert", side_effect=mock_convert):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])

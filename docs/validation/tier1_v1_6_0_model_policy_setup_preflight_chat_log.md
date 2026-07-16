@@ -100,6 +100,11 @@ the human gate.
   wheel script chose an unprepared Homebrew interpreter when `PYTHON` was not
   supplied. The script now defaults to the prepared project interpreter and
   validates that it exists. The direct smoke and all 20 gates passed afterward.
+- The first draft-PR CI run failed five mocked-conversion tests on Linux because
+  the runner had no Office renderer and the new preflight stopped before their
+  retry/output assertions. Those fixtures now isolate the command preflight;
+  the exact failures pass on all three supported Python versions and the full
+  local suite is green. Production fail-fast behavior was not relaxed.
 - Runtime audit found that broad coverage alone did not directly prove exact
   doctor copy, all-blank degradation, or actual diagram fallback reuse. Direct
   regression tests were added before handoff.
