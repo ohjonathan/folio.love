@@ -1,7 +1,7 @@
 ---
 id: log_20260716_graphify-lessons-report-and-pr
 type: log
-status: active
+status: complete
 event_type: exploration
 source: codex
 branch: codex/graphify-lessons-report
@@ -69,5 +69,9 @@ documentation through Ontos, and publish the report in a draft pull request.
 
 ## Publishing
 
-Draft pull request creation is pending the final documentation checks, commit,
-and push.
+- Branch: `codex/graphify-lessons-report`
+- Initial report commit: `05e47af` (`docs: add Graphify lessons report`)
+- Draft PR: [#89](https://github.com/ohjonathan/folio.love/pull/89), targeting
+  `main`
+- The report branch was pushed successfully; the existing model-policy branch
+  and its untracked session log were not included.
