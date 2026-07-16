@@ -4,13 +4,24 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import ANY, MagicMock, patch
 
+import pytest
 import yaml
 from click.testing import CliRunner
 
 from folio.cli import cli
 from folio.ingest import IngestResult
+
+
+@pytest.fixture(autouse=True)
+def command_preflight(monkeypatch):
+    """Keep existing CLI tests deterministic while checking report forwarding."""
+    report = SimpleNamespace(ready=True, llm_mode="run", checks=())
+    preflight = MagicMock(return_value=report)
+    monkeypatch.setattr("folio.cli._run_command_preflight", preflight)
+    return preflight
 
 
 def _make_config(path: Path, library_root: Path) -> None:
@@ -49,7 +60,12 @@ class TestIngestCommand:
         assert ".eml" in result.output
 
     @patch("folio.cli.ingest_source")
-    def test_ingest_forwards_options(self, mock_ingest_source, tmp_path):
+    def test_ingest_forwards_options(
+        self,
+        mock_ingest_source,
+        command_preflight,
+        tmp_path,
+    ):
         library = tmp_path / "library"
         library.mkdir()
         config_path = tmp_path / "folio.yaml"
@@ -114,6 +130,14 @@ class TestIngestCommand:
         assert call_kwargs["target"] == target
         assert call_kwargs["llm_profile"] == "anthropic_sonnet"
         assert call_kwargs["note"] == "initial ingest"
+        assert call_kwargs["preflight_report"] is command_preflight.return_value
+        command_preflight.assert_called_once_with(
+            ANY,
+            [source],
+            task="ingest",
+            llm_profile="anthropic_sonnet",
+            require_llm=False,
+        )
 
     @patch("folio.cli.ingest_source")
     def test_ingest_reports_degraded_output(self, mock_ingest_source, tmp_path):

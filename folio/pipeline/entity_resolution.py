@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Optional
 
 from ..llm import ProviderInput, RateLimiter, execute_with_retry, get_provider
-from ..llm.types import FallbackProfileSpec, ProviderRuntimeSettings
+from ..llm.types import (
+    FallbackProfileSpec,
+    FallbackProviderClient,
+    ProviderClient,
+    ProviderRuntimeSettings,
+)
 from ..tracking.entities import (
     EntityAliasCollisionError,
     EntityEntry,
@@ -93,7 +98,9 @@ def resolve_entities(
     model: str,
     api_key_env: str = "",
     base_url_env: str = "",
+    provider_client: ProviderClient | None = None,
     fallback_profiles: list[FallbackProfileSpec] | None = None,
+    fallback_provider_clients: list[FallbackProviderClient] | None = None,
     all_provider_settings: dict[str, ProviderRuntimeSettings] | None = None,
     defer_persistence: bool = False,
 ) -> ResolutionResult:
@@ -111,7 +118,9 @@ def resolve_entities(
         model=model,
         api_key_env=api_key_env,
         base_url_env=base_url_env,
+        provider_client=provider_client,
         fallback_profiles=fallback_profiles,
+        fallback_provider_clients=fallback_provider_clients,
         all_provider_settings=all_provider_settings,
         defer_persistence=defer_persistence,
     )
@@ -126,7 +135,9 @@ def resolve_interaction_entities(
     model: str,
     api_key_env: str = "",
     base_url_env: str = "",
+    provider_client: ProviderClient | None = None,
     fallback_profiles: list[FallbackProfileSpec] | None = None,
+    fallback_provider_clients: list[FallbackProviderClient] | None = None,
     all_provider_settings: dict[str, ProviderRuntimeSettings] | None = None,
     defer_persistence: bool = False,
 ) -> ResolutionResult:
@@ -188,7 +199,9 @@ def resolve_interaction_entities(
                     model=model,
                     api_key_env=api_key_env,
                     base_url_env=base_url_env,
+                    provider_client=provider_client,
                     fallback_profiles=fallback_profiles or [],
+                    fallback_provider_clients=fallback_provider_clients,
                     all_provider_settings=all_provider_settings,
                     cache=soft_match_cache,
                 )
@@ -349,7 +362,9 @@ def _soft_match_or_none(
     model: str,
     api_key_env: str,
     base_url_env: str,
+    provider_client: ProviderClient | None,
     fallback_profiles: list[FallbackProfileSpec],
+    fallback_provider_clients: list[FallbackProviderClient] | None,
     all_provider_settings: dict[str, ProviderRuntimeSettings],
     cache: dict[tuple[str, str], Optional[str]],
 ) -> Optional[str]:
@@ -372,7 +387,9 @@ def _soft_match_or_none(
         model=model,
         api_key_env=api_key_env,
         base_url_env=base_url_env,
+        provider_client=provider_client,
         fallback_profiles=fallback_profiles,
+        fallback_provider_clients=fallback_provider_clients,
         all_provider_settings=all_provider_settings,
     )
     cache[cache_key] = response
@@ -415,7 +432,9 @@ def _run_soft_match(
     model: str,
     api_key_env: str,
     base_url_env: str,
+    provider_client: ProviderClient | None,
     fallback_profiles: list[FallbackProfileSpec],
+    fallback_provider_clients: list[FallbackProviderClient] | None,
     all_provider_settings: dict[str, ProviderRuntimeSettings],
 ) -> Optional[str]:
     candidate_prompt_lines = [
@@ -433,7 +452,9 @@ def _run_soft_match(
         prompt=user_prompt,
         system_prompt=_SOFT_MATCH_SYSTEM_PROMPT,
         primary=(provider_name, model, api_key_env, base_url_env),
+        provider_client=provider_client,
         fallback_profiles=fallback_profiles,
+        fallback_provider_clients=fallback_provider_clients,
         all_provider_settings=all_provider_settings,
     )
     if raw_text is None:
@@ -639,22 +660,41 @@ def _execute_with_fallback(
     prompt: str,
     system_prompt: str,
     primary: tuple[str, str, str, str],
+    provider_client: ProviderClient | None = None,
     fallback_profiles: list[FallbackProfileSpec],
+    fallback_provider_clients: list[FallbackProviderClient] | None = None,
     all_provider_settings: dict[str, ProviderRuntimeSettings],
 ) -> Optional[str]:
     attempts = [primary, *fallback_profiles]
-    for provider_name, model, api_key_env, base_url_env in attempts:
-        provider = get_provider(provider_name)
+    prepared_clients: list[ProviderClient | None] = [provider_client]
+    prepared_clients.extend(
+        (provider, client)
+        for provider, client, _model, _provider_name in (
+            fallback_provider_clients or []
+        )
+    )
+    for attempt_index, (provider_name, model, api_key_env, base_url_env) in enumerate(attempts):
+        prepared = (
+            prepared_clients[attempt_index]
+            if attempt_index < len(prepared_clients)
+            else None
+        )
+        if prepared is not None:
+            provider, client = prepared
+        else:
+            provider = get_provider(provider_name)
+            client = None
         settings = all_provider_settings.get(provider_name, ProviderRuntimeSettings())
         limiter = RateLimiter(
             rpm_limit=settings.rate_limit_rpm,
             tpm_limit=settings.rate_limit_tpm,
         )
         try:
-            client = provider.create_client(
-                api_key_env=api_key_env,
-                base_url_env=base_url_env,
-            )
+            if client is None:
+                client = provider.create_client(
+                    api_key_env=api_key_env,
+                    base_url_env=base_url_env,
+                )
             output = execute_with_retry(
                 provider,
                 client,

@@ -12,7 +12,12 @@ from typing import Any, Optional
 
 from ..llm import ProviderInput, RateLimiter, execute_with_retry, get_provider
 from ..llm.runtime import EndpointNotAllowedError
-from ..llm.types import FallbackProfileSpec, ProviderRuntimeSettings
+from ..llm.types import (
+    FallbackProfileSpec,
+    FallbackProviderClient,
+    ProviderClient,
+    ProviderRuntimeSettings,
+)
 from .speaker_analytics import SpeakerStats
 from .timestamps import canonicalize_timestamp
 
@@ -289,7 +294,9 @@ def analyze_interaction_text(
     model: str,
     api_key_env: str = "",
     base_url_env: str = "",
+    provider_client: ProviderClient | None = None,
     fallback_profiles: list[FallbackProfileSpec] | None = None,
+    fallback_provider_clients: list[FallbackProviderClient] | None = None,
     all_provider_settings: dict[str, ProviderRuntimeSettings] | None = None,
 ) -> InteractionAnalysisResult:
     """Analyze transcript text into a structured interaction note result."""
@@ -315,6 +322,8 @@ def analyze_interaction_text(
             system_prompt=system_prompt,
             primary=(provider_name, model, api_key_env, base_url_env),
             fallback_profiles=fallback_profiles or [],
+            provider_client=provider_client,
+            fallback_provider_clients=fallback_provider_clients,
             all_provider_settings=all_provider_settings,
             stage="single",
         )
@@ -360,6 +369,8 @@ def analyze_interaction_text(
             system_prompt=system_prompt,
             primary=(provider_name, model, api_key_env, base_url_env),
             fallback_profiles=fallback_profiles or [],
+            provider_client=provider_client,
+            fallback_provider_clients=fallback_provider_clients,
             all_provider_settings=all_provider_settings,
             stage=f"chunk_{chunk_index}",
         )
@@ -406,6 +417,8 @@ def analyze_interaction_text(
         system_prompt=_REDUCE_SYSTEM_PROMPT,
         primary=(provider_name, model, api_key_env, base_url_env),
         fallback_profiles=fallback_profiles or [],
+        provider_client=provider_client,
+        fallback_provider_clients=fallback_provider_clients,
         all_provider_settings=all_provider_settings,
         stage="reduce",
     )
@@ -576,6 +589,8 @@ def _run_with_fallback(
     system_prompt: str | None,
     primary: tuple[str, str, str, str],
     fallback_profiles: list[FallbackProfileSpec],
+    provider_client: ProviderClient | None = None,
+    fallback_provider_clients: list[FallbackProviderClient] | None = None,
     all_provider_settings: dict[str, ProviderRuntimeSettings],
     stage: str,
 ) -> _ProviderRunResult | None:
@@ -589,6 +604,14 @@ def _run_with_fallback(
     last_truncating_model: str | None = None
     last_truncating_max_tokens: int | None = None
 
+    prepared_clients: list[ProviderClient | None] = [provider_client]
+    prepared_clients.extend(
+        (provider, client)
+        for provider, client, _model, _provider_name in (
+            fallback_provider_clients or []
+        )
+    )
+
     for profile_index, (
         provider_name,
         model,
@@ -596,7 +619,16 @@ def _run_with_fallback(
         base_url_env,
     ) in enumerate(profiles):
         fallback_attempted = fallback_attempted or profile_index > 0
-        provider = get_provider(provider_name)
+        prepared = (
+            prepared_clients[profile_index]
+            if profile_index < len(prepared_clients)
+            else None
+        )
+        if prepared is not None:
+            provider, client = prepared
+        else:
+            provider = get_provider(provider_name)
+            client = None
         settings = all_provider_settings.get(provider_name, ProviderRuntimeSettings())
         configured_budget = settings.interaction_max_tokens
         requested_max_tokens = (
@@ -609,32 +641,33 @@ def _run_with_fallback(
             rpm_limit=settings.rate_limit_rpm,
             tpm_limit=settings.rate_limit_tpm,
         )
-        try:
-            client = provider.create_client(
-                api_key_env=api_key_env,
-                base_url_env=base_url_env,
-            )
-        except EndpointNotAllowedError:
-            raise
-        except Exception as exc:
-            provider.classify_error(exc)
-            provider_attempts.append(
-                {
-                    "stage": stage,
-                    "provider": provider_name,
-                    "model": model,
-                    "max_tokens": configured_budget,
-                    "outcome": "error",
-                    "escalated": False,
-                }
-            )
-            logger.warning(
-                "Ingest provider '%s/%s' failed to create a client: %s",
-                provider_name,
-                model,
-                exc,
-            )
-            continue
+        if client is None:
+            try:
+                client = provider.create_client(
+                    api_key_env=api_key_env,
+                    base_url_env=base_url_env,
+                )
+            except EndpointNotAllowedError:
+                raise
+            except Exception as exc:
+                provider.classify_error(exc)
+                provider_attempts.append(
+                    {
+                        "stage": stage,
+                        "provider": provider_name,
+                        "model": model,
+                        "max_tokens": configured_budget,
+                        "outcome": "error",
+                        "escalated": False,
+                    }
+                )
+                logger.warning(
+                    "Ingest provider '%s/%s' failed to create a client: %s",
+                    provider_name,
+                    model,
+                    exc,
+                )
+                continue
 
         for attempt_index, max_tokens in enumerate(
             (configured_budget, retry_budget)

@@ -2,12 +2,22 @@
 
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
 from folio.cli import cli, _content_hash
+
+
+@pytest.fixture(autouse=True)
+def command_preflight(monkeypatch):
+    """Keep legacy batch tests focused while exposing the command report seam."""
+    report = SimpleNamespace(ready=True, llm_mode="run", checks=())
+    preflight = MagicMock(return_value=report)
+    monkeypatch.setattr("folio.cli._run_command_preflight", preflight)
+    return preflight
 
 
 class TestContentHash:
@@ -60,6 +70,35 @@ class TestBatchDedup:
         assert mock_converter.convert.call_count == 2
         assert "duplicate of" in result.output
         assert "Duplicates skipped: 1" in result.output
+
+    @patch("folio.cli.FolioConverter")
+    def test_six_files_share_one_command_preflight_report(
+        self,
+        mock_converter_cls,
+        command_preflight,
+        tmp_path,
+    ):
+        for index in range(6):
+            (tmp_path / f"deck_{index}.pptx").write_bytes(f"content-{index}".encode())
+
+        mock_converter = MagicMock()
+        mock_result = MagicMock(slide_count=1, renderer_used="powerpoint")
+        mock_converter.convert.return_value = mock_result
+        mock_converter_cls.return_value = mock_converter
+
+        result = CliRunner().invoke(
+            cli,
+            ["batch", str(tmp_path), "--pattern", "*.pptx"],
+        )
+
+        assert result.exit_code == 0, result.output
+        command_preflight.assert_called_once()
+        assert mock_converter.convert.call_count == 6
+        frozen_report = command_preflight.return_value
+        assert all(
+            call.kwargs["preflight_report"] is frozen_report
+            for call in mock_converter.convert.call_args_list
+        )
 
     @patch("folio.cli.FolioConverter")
     def test_different_content_both_process(self, mock_converter_cls, tmp_path):

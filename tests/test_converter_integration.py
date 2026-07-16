@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -65,6 +66,251 @@ Evidence:
   Quote: "Test"
   Element: body
   Confidence: high"""
+
+
+class TestCommandPreflightEnforcement:
+    def test_skip_writes_flagged_output_without_downstream_llm_calls(self, tmp_path):
+        source = tmp_path / "source.pptx"
+        source.write_bytes(b"fake")
+        target = tmp_path / "output"
+        image = tmp_path / "slide-001.png"
+        image.write_bytes(b"not-used-by-skipped-analysis")
+        report = SimpleNamespace(
+            llm_mode="skip",
+            checks=(
+                SimpleNamespace(
+                    id="llm.model", status="warn", code="model_unavailable"
+                ),
+            ),
+        )
+
+        with (
+            patch(
+                "folio.pipeline.normalize.to_pdf",
+                return_value=NormalizationResult(
+                    pdf_path=source, renderer_used="powerpoint"
+                ),
+            ),
+            patch(
+                "folio.pipeline.images.extract_with_metadata",
+                return_value=[ImageResult(path=image, slide_num=1, width=200, height=200)],
+            ),
+            patch(
+                "folio.pipeline.text.extract_structured",
+                return_value={1: SlideText(slide_num=1, full_text="Known source text")},
+            ),
+            patch("folio.pipeline.analysis.analyze_slides") as mock_pass1,
+            patch("folio.pipeline.analysis.analyze_slides_deep") as mock_pass2,
+            patch("folio.pipeline.diagram_extraction.analyze_diagram_pages") as mock_diagram,
+        ):
+            result = FolioConverter(FolioConfig(library_root=tmp_path / "library")).convert(
+                source_path=source,
+                target=target,
+                passes=2,
+                preflight_report=report,
+            )
+
+        mock_pass1.assert_not_called()
+        mock_pass2.assert_not_called()
+        mock_diagram.assert_not_called()
+        frontmatter = yaml.safe_load(
+            result.output_path.read_text().split("---", 2)[1]
+        )
+        assert frontmatter["review_status"] == "flagged"
+        assert "analysis_unavailable" in frontmatter["review_flags"]
+        assert frontmatter["_llm_metadata"]["convert"]["status"] == "skipped"
+        assert frontmatter["_llm_metadata"]["convert"]["preflight_reason"] == "model_unavailable"
+        assert not list(target.glob(".analysis_cache*"))
+
+    def test_skip_forces_analysis_unavailable_for_an_all_blank_deck(self, tmp_path):
+        source = tmp_path / "blank.pdf"
+        source.write_bytes(b"fake")
+        target = tmp_path / "output"
+        image = tmp_path / "slide-001.png"
+        image.write_bytes(b"blank")
+        report = SimpleNamespace(
+            llm_mode="skip",
+            checks=(
+                SimpleNamespace(
+                    id="llm.credentials",
+                    status="warn",
+                    code="credential_missing",
+                ),
+            ),
+        )
+
+        with (
+            patch(
+                "folio.pipeline.normalize.to_pdf",
+                return_value=NormalizationResult(
+                    pdf_path=source,
+                    renderer_used="pdf-copy",
+                ),
+            ),
+            patch(
+                "folio.pipeline.inspect.inspect_pages",
+                return_value={1: MagicMock(classification="blank")},
+            ),
+            patch(
+                "folio.pipeline.images.extract_with_metadata",
+                return_value=[
+                    ImageResult(
+                        path=image,
+                        slide_num=1,
+                        is_blank=True,
+                        width=200,
+                        height=200,
+                    )
+                ],
+            ),
+            patch(
+                "folio.pipeline.text.extract_structured",
+                return_value={1: SlideText(slide_num=1, full_text="")},
+            ),
+        ):
+            result = FolioConverter(
+                FolioConfig(library_root=tmp_path / "library")
+            ).convert(
+                source_path=source,
+                target=target,
+                preflight_report=report,
+            )
+
+        frontmatter = yaml.safe_load(
+            result.output_path.read_text().split("---", 2)[1]
+        )
+        assert frontmatter["review_status"] == "flagged"
+        assert "analysis_unavailable" in frontmatter["review_flags"]
+
+    def test_fail_happens_before_target_creation(self, tmp_path):
+        source = tmp_path / "source.pptx"
+        source.write_bytes(b"fake")
+        target = tmp_path / "output"
+
+        with pytest.raises(RuntimeError, match="No output was created"):
+            FolioConverter(FolioConfig(library_root=tmp_path / "library")).convert(
+                source_path=source,
+                target=target,
+                preflight_report=SimpleNamespace(llm_mode="fail", checks=()),
+            )
+
+        assert not target.exists()
+
+    def test_run_reuses_frozen_clients_across_all_llm_stages(self, tmp_path):
+        source = tmp_path / "source.pdf"
+        source.write_bytes(b"fake")
+        target = tmp_path / "output"
+        image = tmp_path / "slide-001.png"
+        image.write_bytes(b"image")
+
+        primary_adapter = object()
+        primary_client = object()
+        fallback_adapter = object()
+        fallback_client = object()
+        prepared_primary = SimpleNamespace(
+            name="primary",
+            provider="anthropic",
+            model="claude-sonnet-4-6",
+            api_key_env="ANTHROPIC_API_KEY",
+            base_url_env="",
+            adapter=primary_adapter,
+            client=primary_client,
+        )
+        prepared_fallback = SimpleNamespace(
+            name="fallback",
+            provider="google",
+            model="gemini-2.5-latest",
+            api_key_env="GEMINI_API_KEY",
+            base_url_env="",
+            adapter=fallback_adapter,
+            client=fallback_client,
+        )
+        report = SimpleNamespace(
+            llm_mode="run",
+            checks=(),
+            prepared_route=SimpleNamespace(
+                primary=prepared_primary,
+                fallbacks=(prepared_fallback,),
+            ),
+        )
+        pass1_results = {
+            1: SlideAnalysis(
+                slide_type="framework",
+                framework="2x2",
+                evidence=[{"confidence": "high", "validated": True}],
+            )
+        }
+        stage_meta = StageLLMMetadata(
+            provider=prepared_primary.provider,
+            model=prepared_primary.model,
+        )
+        stage_meta.per_slide_providers[1] = (
+            prepared_primary.provider,
+            prepared_primary.model,
+        )
+
+        with (
+            patch(
+                "folio.pipeline.normalize.to_pdf",
+                return_value=NormalizationResult(
+                    pdf_path=source,
+                    renderer_used="pdf-copy",
+                ),
+            ),
+            patch(
+                "folio.pipeline.inspect.inspect_pages",
+                return_value={1: MagicMock(classification="diagram")},
+            ),
+            patch(
+                "folio.pipeline.images.extract_with_metadata",
+                return_value=[ImageResult(path=image, slide_num=1, width=200, height=200)],
+            ),
+            patch(
+                "folio.pipeline.text.extract_structured",
+                return_value={1: SlideText(slide_num=1, full_text="Diagram source")},
+            ),
+            patch(
+                "folio.pipeline.analysis.analyze_slides",
+                return_value=(pass1_results, CacheStats(), stage_meta),
+            ) as mock_pass1,
+            patch(
+                "folio.pipeline.diagram_extraction.analyze_diagram_pages",
+                return_value=(pass1_results, CacheStats(), stage_meta),
+            ) as mock_diagram,
+            patch(
+                "folio.pipeline.analysis.analyze_slides_deep",
+                return_value=(pass1_results, CacheStats(), stage_meta),
+            ) as mock_pass2,
+        ):
+            FolioConverter(FolioConfig(library_root=tmp_path / "library")).convert(
+                source_path=source,
+                target=target,
+                passes=2,
+                preflight_report=report,
+            )
+
+        expected_primary = (primary_adapter, primary_client)
+        expected_fallbacks = [
+            (fallback_adapter, fallback_client, "gemini-2.5-latest", "google")
+        ]
+        assert mock_pass1.call_args.kwargs["provider_client"] == expected_primary
+        assert (
+            mock_pass1.call_args.kwargs["fallback_provider_clients"]
+            == expected_fallbacks
+        )
+        assert mock_diagram.call_args.kwargs["provider_client"] == expected_primary
+        assert (
+            mock_diagram.call_args.kwargs["fallback_provider_clients"]
+            == expected_fallbacks
+        )
+        assert mock_pass2.call_args.kwargs["provider_client"] == expected_primary
+        assert (
+            mock_pass2.call_args.kwargs["fallback_provider_clients"]
+            == expected_fallbacks
+        )
+        assert mock_pass1.call_args.kwargs["force_miss"] is True
+        assert mock_diagram.call_args.kwargs["force_miss"] is True
+        assert mock_pass2.call_args.kwargs["force_miss"] is True
 
 
 class TestAlignmentStatus:
@@ -572,26 +818,25 @@ class TestNoCacheConverterIntegration:
 
                 converter = FolioConverter(config)
 
-                # Run 1: populate cache (no_cache=False).
-                # Stage 2 adds one warning-only preflight call per profile set.
+                # Run 1: populate cache (no_cache=False). Model readiness uses
+                # content-free lookup and never adds an inference call.
                 r1 = converter.convert(source_path=source, target=target_dir, passes=1)
                 calls_run1 = len(api_calls)
-                assert calls_run1 == 3  # 1 preflight + 2 slides analyzed
+                assert calls_run1 == 2
 
-                # Run 2: cached (no_cache=False) — analysis stays cached, but
-                # preflight still runs once for this conversion.
+                # Run 2: cached (no_cache=False) — no inference call is made.
                 api_calls.clear()
                 r2 = converter.convert(source_path=source, target=target_dir, passes=1)
-                assert len(api_calls) == 1
+                assert len(api_calls) == 0
                 assert r2.cache_stats is not None
                 assert r2.cache_stats.hits == 2
                 assert r2.cache_stats.misses == 0
 
-                # Run 3: forced re-analysis (no_cache=True) — preflight runs once
-                # and both slides are re-analyzed.
+                # Run 3: forced re-analysis (no_cache=True) — both slides are
+                # re-analyzed, still with no inference-based preflight.
                 api_calls.clear()
                 r3 = converter.convert(source_path=source, target=target_dir, passes=1, no_cache=True)
-                assert len(api_calls) == 3
+                assert len(api_calls) == 2
                 assert r3.cache_stats is not None
                 assert r3.cache_stats.misses == 2
                 assert r3.cache_stats.hits == 0

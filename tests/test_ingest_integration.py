@@ -6,6 +6,7 @@ import json
 import shutil
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -14,6 +15,7 @@ import yaml
 from folio.config import FolioConfig
 from folio.entity_import import import_csv
 from folio.ingest import IngestAmbiguityError, IngestError, IngestSubtypeMismatchError, ingest_source
+from folio.llm.model_policy import MODEL_POLICY_VERSION
 from folio.llm.runtime import EndpointNotAllowedError
 from folio.pipeline.interaction_analysis import InteractionAnalysisResult, InteractionFinding, InteractionQuote
 from folio.tracking.entities import EntityRegistry
@@ -146,6 +148,129 @@ def _import_org_chart(library: Path) -> Path:
 
 
 class TestIngestIntegration:
+    @patch("folio.ingest.resolve_interaction_entities")
+    @patch("folio.ingest.analyze_interaction_text")
+    def test_preflight_skip_bypasses_all_llm_entry_points(
+        self, mock_analyze, mock_resolve, tmp_path
+    ):
+        library = tmp_path / "library"
+        source = tmp_path / "transcript.txt"
+        source.write_text("Jane: We approved the deterministic migration plan.")
+        report = SimpleNamespace(
+            llm_mode="skip",
+            checks=(
+                SimpleNamespace(
+                    id="llm.model",
+                    status="warn",
+                    code="model_unavailable",
+                ),
+            ),
+        )
+
+        result = ingest_source(
+            FolioConfig(library_root=library),
+            source_path=source,
+            subtype="internal_sync",
+            event_date=date(2026, 3, 21),
+            preflight_report=report,
+        )
+
+        mock_analyze.assert_not_called()
+        mock_resolve.assert_not_called()
+        assert result.review_status == "flagged"
+        assert result.review_flags == ["analysis_unavailable"]
+        fm = _parse_frontmatter(result.output_path)
+        assert fm["_llm_metadata"]["ingest"]["status"] == "skipped"
+        assert fm["_llm_metadata"]["ingest"]["preflight_reason"] == "model_unavailable"
+        assert fm["_llm_metadata"]["ingest"]["model_policy_version"] == MODEL_POLICY_VERSION
+        assert fm["_llm_metadata"]["ingest"]["model_semantic_class"] == "stable"
+
+    def test_preflight_fail_happens_before_output_creation(self, tmp_path):
+        library = tmp_path / "library"
+        source = tmp_path / "transcript.txt"
+        source.write_text("A valid transcript.")
+
+        with pytest.raises(IngestError, match="No output was created"):
+            ingest_source(
+                FolioConfig(library_root=library),
+                source_path=source,
+                subtype="internal_sync",
+                event_date=date(2026, 3, 21),
+                preflight_report=SimpleNamespace(llm_mode="fail", checks=()),
+            )
+
+        assert not library.exists()
+
+    @patch("folio.ingest.resolve_interaction_entities")
+    @patch("folio.ingest.analyze_interaction_text")
+    def test_preflight_run_reuses_frozen_clients_for_analysis_and_entities(
+        self,
+        mock_analyze,
+        mock_resolve,
+        tmp_path,
+    ):
+        source = tmp_path / "transcript.txt"
+        source.write_text("Jane: We approved the migration plan.")
+        primary_adapter = object()
+        primary_client = object()
+        fallback_adapter = object()
+        fallback_client = object()
+        primary = SimpleNamespace(
+            name="primary",
+            provider="anthropic",
+            model="claude-sonnet-4-6",
+            api_key_env="ANTHROPIC_API_KEY",
+            base_url_env="",
+            adapter=primary_adapter,
+            client=primary_client,
+        )
+        fallback = SimpleNamespace(
+            name="fallback",
+            provider="openai",
+            model="gpt-5.6-terra",
+            api_key_env="OPENAI_API_KEY",
+            base_url_env="",
+            adapter=fallback_adapter,
+            client=fallback_client,
+        )
+        report = SimpleNamespace(
+            llm_mode="run",
+            checks=(),
+            prepared_route=SimpleNamespace(primary=primary, fallbacks=(fallback,)),
+        )
+        analysis_result = _analysis_result(
+            provider_name=primary.provider,
+            model_name=primary.model,
+        )
+        mock_analyze.return_value = analysis_result
+        mock_resolve.return_value = SimpleNamespace(
+            entities=analysis_result.entities,
+            warnings=[],
+        )
+
+        ingest_source(
+            FolioConfig(library_root=tmp_path / "library"),
+            source_path=source,
+            subtype="internal_sync",
+            event_date=date(2026, 3, 21),
+            preflight_report=report,
+        )
+
+        expected_primary = (primary_adapter, primary_client)
+        expected_fallbacks = [
+            (fallback_adapter, fallback_client, "gpt-5.6-terra", "openai")
+        ]
+        assert mock_analyze.call_args.kwargs["provider_client"] == expected_primary
+        assert (
+            mock_analyze.call_args.kwargs["fallback_provider_clients"]
+            == expected_fallbacks
+        )
+        assert mock_resolve.call_args.kwargs["provider_client"] == expected_primary
+        assert (
+            mock_resolve.call_args.kwargs["fallback_provider_clients"]
+            == expected_fallbacks
+        )
+
     @patch("folio.ingest.analyze_interaction_text")
     def test_ingest_writes_interaction_note_and_registry(self, mock_analyze, tmp_path):
         library = _make_library(tmp_path)
@@ -203,6 +328,8 @@ class TestIngestIntegration:
         assert fm["_llm_metadata"]["ingest"]["pass_strategy"] == "single_pass"
         assert fm["_llm_metadata"]["ingest"]["provider"] == "openai"
         assert fm["_llm_metadata"]["ingest"]["model"] == "gpt-5.4"
+        assert fm["_llm_metadata"]["ingest"]["model_policy_version"] == MODEL_POLICY_VERSION
+        assert fm["_llm_metadata"]["ingest"]["model_semantic_class"] == "explicit_unknown"
         assert fm["_llm_metadata"]["ingest"]["fallback_used"] is True
         assert fm["_llm_metadata"]["ingest"]["truncation_detected"] is False
         assert fm["_llm_metadata"]["ingest"]["truncation_escalation_attempted"] is False
@@ -290,6 +417,8 @@ class TestIngestIntegration:
             "profile": "default",
             "provider": "openai",
             "model": "gpt-5.4",
+            "model_policy_version": MODEL_POLICY_VERSION,
+            "model_semantic_class": "explicit_unknown",
             "extraction_method": "source_text",
             "timestamp": fm["_llm_metadata"]["ingest"]["timestamp"],
             "fallback_used": True,

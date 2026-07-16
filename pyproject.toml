@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "folio-love"
-version = "1.5.2"
+version = "1.6.0"
 description = "Your consulting portfolio, searchable and AI-ready."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,7 +26,7 @@ classifiers = [
 ]
 dependencies = [
     "click>=8.0",
-    "markitdown>=0.1",
+    "markitdown[pptx]>=0.1",
     "pdf2image>=1.16",
     "pdfplumber>=0.9",
     "Pillow>=9.0",

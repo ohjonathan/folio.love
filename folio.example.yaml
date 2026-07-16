@@ -1,4 +1,5 @@
 library_root: ./library
+env_file: .folio.env
 
 sources:
   - name: client_engagement
@@ -13,32 +14,32 @@ llm:
   profiles:
     anthropic_sonnet:
       provider: anthropic
-      model: claude-sonnet-4-20250514
+      model: claude-sonnet-4-6
       api_key_env: ANTHROPIC_API_KEY
-      base_url_env: ANTHROPIC_BASE_URL   # Optional
+      # base_url_env: ANTHROPIC_BASE_URL  # Uncomment only for a gateway.
 
-    openai_gpt4o:
+    openai_gpt:
       provider: openai
-      model: gpt-4o
+      model: gpt-5.6-terra
       api_key_env: OPENAI_API_KEY
-      base_url_env: OPENAI_BASE_URL      # Optional
+      # base_url_env: OPENAI_BASE_URL      # Uncomment only for a gateway.
 
     google_gemini:
       provider: google
-      model: gemini-2.5-pro
+      model: gemini-3.5-flash
       api_key_env: GEMINI_API_KEY
-      base_url_env: GEMINI_BASE_URL      # Optional
+      # base_url_env: GEMINI_BASE_URL      # Uncomment only for a gateway.
 
   routing:
     default:
       primary: anthropic_sonnet
-      fallbacks: [openai_gpt4o]
+      fallbacks: [openai_gpt]
     convert:
       primary: anthropic_sonnet
-      fallbacks: [openai_gpt4o, google_gemini]
+      fallbacks: [openai_gpt, google_gemini]
     enrich:
       primary: anthropic_sonnet
-      fallbacks: [openai_gpt4o]
+      fallbacks: [openai_gpt]
 
 # Optional per-provider runtime tuning. All fields fall back to safe defaults;
 # only override what you need. `interaction_max_tokens` bounds each

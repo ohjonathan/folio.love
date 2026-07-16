@@ -14,6 +14,7 @@ from .config import FolioConfig, LLMProfile
 from .defaults import resolve_convert_metadata
 from .llm.types import FallbackProfileSpec
 from .llm.types import ProviderRuntimeSettings
+from .llm.model_policy import MODEL_POLICY_VERSION, classify_model
 from .naming import humanize_token, sanitize_token
 from .pipeline import normalize, images, text, analysis, inspect
 from .tracking import sources, versions
@@ -42,6 +43,37 @@ def _truncate_warning_text(message: str, max_chars: int = 200) -> str:
     if len(text) <= max_chars:
         return text
     return text[: max_chars - 3].rstrip() + "..."
+
+
+def _preflight_reason_code(report: Any | None) -> str | None:
+    """Return one sanitized LLM reason without serializing prepared clients."""
+    if report is None:
+        return None
+    for check in getattr(report, "checks", ()):
+        check_id = getattr(check, "id", "")
+        status = getattr(check, "status", "")
+        code = getattr(check, "code", "")
+        if check_id.startswith("llm.") and status in {"warn", "fail"} and code:
+            return str(code)
+    return None
+
+
+def _prepared_llm_runtime(report: Any | None):
+    """Return the frozen primary/fallback runtime carried by a run report."""
+    if getattr(report, "llm_mode", None) != "run":
+        return None, None, None
+    route = getattr(report, "prepared_route", None)
+    primary = getattr(route, "primary", None)
+    if primary is None:
+        raise RuntimeError("LLM readiness report is missing its prepared route")
+
+    primary_client = (primary.adapter, primary.client)
+    fallbacks = tuple(getattr(route, "fallbacks", ()))
+    fallback_clients = [
+        (item.adapter, item.client, item.model, item.provider)
+        for item in fallbacks
+    ]
+    return primary, fallbacks, (primary_client, fallback_clients)
 
 
 @dataclass
@@ -189,6 +221,7 @@ class FolioConverter:
         engagement: Optional[str] = None,
         target: Optional[Path] = None,
         llm_profile: Optional[str] = None,
+        preflight_report: Any | None = None,
     ) -> "DiagramRetryResult":
         """Surgically re-run diagram extraction on selected slides (issue #76).
 
@@ -215,6 +248,12 @@ class FolioConverter:
         source_path = Path(source_path).resolve()
         if not source_path.exists():
             raise FileNotFoundError(f"Source file not found: {source_path}")
+        preflight_mode = getattr(preflight_report, "llm_mode", None)
+        if preflight_mode == "fail":
+            raise RuntimeError(
+                "LLM readiness is required, but the configured route is unavailable. "
+                "No output was created."
+            )
         if source_path.suffix.lower() in DOCUMENT_EXTENSIONS:
             raise ValueError(
                 "Diagram retry is only supported for slide decks, not documents."
@@ -246,6 +285,14 @@ class FolioConverter:
                 f"No prior conversion found at {markdown_path}. "
                 f"Run `folio convert {source_path.name}` first."
             )
+        if preflight_mode == "skip":
+            return DiagramRetryResult(
+                output_path=markdown_path,
+                retried_slides=[],
+                refreshed_notes=0,
+                remaining_candidates=[],
+                cache_stats=None,
+            )
         existing_fm = _read_existing_frontmatter(markdown_path)
 
         created_date = datetime.now(timezone.utc).strftime("%Y%m%d")
@@ -254,8 +301,17 @@ class FolioConverter:
             if isinstance(prev_created, str) and len(prev_created) >= 10:
                 created_date = prev_created[:10].replace("-", "")
 
-        profile = self.config.llm.resolve_profile(llm_profile, task="convert")
+        prepared_primary, prepared_fallbacks, prepared_clients = (
+            _prepared_llm_runtime(preflight_report)
+        )
+        profile = prepared_primary or self.config.llm.resolve_profile(
+            llm_profile,
+            task="convert",
+        )
         all_provider_settings = self.config.providers
+        fallback_provider_clients = (
+            prepared_clients[1] if prepared_clients else None
+        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmpdir = Path(tmpdir)
@@ -272,7 +328,10 @@ class FolioConverter:
                 page_profiles=page_profiles,
                 max_image_pixels=self.config.conversion.max_image_pixels,
             )
-            slide_texts = text.extract_structured(source_path)
+            text_source_path = (
+                pdf_path if source_path.suffix.lower() == ".ppt" else source_path
+            )
+            slide_texts = text.extract_structured(text_source_path)
             slide_count = len(image_results)
             reconciliation = text.reconcile_slide_count(slide_texts, slide_count)
             slide_texts = reconciliation.slide_texts
@@ -336,7 +395,8 @@ class FolioConverter:
                 dtype = prof.classification if prof else "unknown"
                 results[slide_num] = analysis.DiagramAnalysis(diagram_type=dtype)
 
-            self._run_profile_preflight([profile])
+            if preflight_report is None:
+                self._run_profile_preflight([profile])
             retried, diagram_stats, _meta = diag_ext.analyze_diagram_pages(
                 pass1_results=results,
                 page_profiles=page_profiles,
@@ -351,6 +411,14 @@ class FolioConverter:
                 all_provider_settings=all_provider_settings,
                 slide_numbers=sorted(targets),
                 diagram_max_tokens=self.config.conversion.diagram_max_tokens,
+                **(
+                    {
+                        "provider_client": prepared_clients[0],
+                        "fallback_provider_clients": fallback_provider_clients,
+                    }
+                    if prepared_clients
+                    else {}
+                ),
             )
             retried = diagram_rendering.render_diagram_analyses(retried)
 
@@ -444,6 +512,7 @@ class FolioConverter:
         extra_tags: Optional[list[str]] = None,
         llm_profile: Optional[str] = None,
         preserved_enrich_fields: Optional[dict] = None,
+        preflight_report: Any | None = None,
     ) -> ConversionResult:
         """Convert a single PPTX/PDF/DOCX to Folio markdown.
 
@@ -466,6 +535,12 @@ class FolioConverter:
         source_path = Path(source_path).resolve()
         if not source_path.exists():
             raise FileNotFoundError(f"Source file not found: {source_path}")
+        preflight_mode = getattr(preflight_report, "llm_mode", None)
+        if preflight_mode == "fail":
+            raise RuntimeError(
+                "LLM readiness is required, but the configured route is unavailable. "
+                "No output was created."
+            )
         resolved_metadata = resolve_convert_metadata(
             self.config,
             source_path=source_path,
@@ -635,7 +710,10 @@ class FolioConverter:
 
             # Stage 3: Extract text
             logger.info("  Extracting text...")
-            slide_texts = text.extract_structured(source_path)
+            text_source_path = (
+                pdf_path if source_path.suffix.lower() == ".ppt" else source_path
+            )
+            slide_texts = text.extract_structured(text_source_path)
 
             # Sparse-text warning BEFORE reconciliation (which may pad empty
             # SlideText entries, artificially lowering the average).
@@ -661,10 +739,34 @@ class FolioConverter:
 
             # Stage 4: LLM analysis
             logger.info("  Running LLM analysis...")
-            profile = self.config.llm.resolve_profile(llm_profile, task="convert")
-            fallback_profiles = self.config.llm.get_fallbacks(
-                override=llm_profile,
+            prepared_primary, prepared_fallbacks, prepared_clients = (
+                _prepared_llm_runtime(preflight_report)
+            )
+            profile = prepared_primary or self.config.llm.resolve_profile(
+                llm_profile,
                 task="convert",
+            )
+            model_semantic_class = classify_model(
+                profile.provider,
+                profile.model,
+                explicitly_configured=True,
+            )
+            fallback_profiles = (
+                list(prepared_fallbacks)
+                if prepared_fallbacks is not None
+                else self.config.llm.get_fallbacks(
+                    override=llm_profile,
+                    task="convert",
+                )
+            )
+            force_analysis_miss = no_cache or any(
+                classify_model(
+                    candidate.provider,
+                    candidate.model,
+                    explicitly_configured=True,
+                )
+                == "dynamic_alias"
+                for candidate in (profile, *fallback_profiles)
             )
             fallback_profiles_list: list[FallbackProfileSpec] = [
                 (fb.provider, fb.model, fb.api_key_env, fb.base_url_env)
@@ -672,7 +774,12 @@ class FolioConverter:
             ]
             # Pass full provider settings dict (Finding 1: each fallback needs its own settings)
             all_provider_settings = self.config.providers
-            self._run_profile_preflight([profile, *fallback_profiles])
+            if preflight_report is None:
+                self._run_profile_preflight([profile, *fallback_profiles])
+            provider_client = prepared_clients[0] if prepared_clients else None
+            fallback_provider_clients = (
+                prepared_clients[1] if prepared_clients else None
+            )
 
             # PR 3: Compute pass-1 slide numbers, excluding unsupported_diagram
             # PR 6: Also exclude frozen pure diagram slides from Pass 1
@@ -689,22 +796,40 @@ class FolioConverter:
                 r.path for r in image_results if r.slide_num not in pass1_exclude
             ]
 
-            slide_analyses, pass1_stats, pass1_meta = analysis.analyze_slides(
-                pass1_image_paths,
-                model=profile.model,
-                cache_dir=deck_dir,
-                slide_texts=slide_texts,
-                force_miss=no_cache,
-                provider_name=profile.provider,
-                api_key_env=profile.api_key_env,
-                base_url_env=profile.base_url_env,
-                fallback_profiles=fallback_profiles_list,
-                all_provider_settings=all_provider_settings,
-                slide_numbers=pass1_slide_numbers,
-            )
+            if preflight_mode == "skip":
+                pending_reason = "[Analysis pending — LLM readiness preflight skipped analysis]"
+                slide_analyses = {
+                    slide_num: analysis.SlideAnalysis.pending(pending_reason)
+                    for slide_num in all_slide_nums
+                }
+                pass1_stats = analysis.CacheStats()
+                pass1_meta = None
+                frozen_payloads = {}
+            else:
+                slide_analyses, pass1_stats, pass1_meta = analysis.analyze_slides(
+                    pass1_image_paths,
+                    model=profile.model,
+                    cache_dir=deck_dir,
+                    slide_texts=slide_texts,
+                    force_miss=force_analysis_miss,
+                    provider_name=profile.provider,
+                    api_key_env=profile.api_key_env,
+                    base_url_env=profile.base_url_env,
+                    fallback_profiles=fallback_profiles_list,
+                    all_provider_settings=all_provider_settings,
+                    slide_numbers=pass1_slide_numbers,
+                    **(
+                        {
+                            "provider_client": provider_client,
+                            "fallback_provider_clients": fallback_provider_clients,
+                        }
+                        if prepared_clients
+                        else {}
+                    ),
+                )
 
             # PR 3: Insert abstained DiagramAnalysis placeholders for unsupported_diagram
-            for slide_num in unsupported_diagram_slides:
+            for slide_num in (() if preflight_mode == "skip" else unsupported_diagram_slides):
                 slide_analyses[slide_num] = analysis.DiagramAnalysis(
                     slide_type="pending",
                     framework="pending",
@@ -737,7 +862,11 @@ class FolioConverter:
             # pages keep their original Pass-1 SlideAnalysis. This prevents
             # leaking diagram_abstained_slide_{n} flags and preserves P4
             # zero-text check coverage.
-            non_frozen_diagram_slides = diagram_or_mixed_slides - all_frozen_diagram_slides
+            non_frozen_diagram_slides = (
+                set()
+                if preflight_mode == "skip"
+                else diagram_or_mixed_slides - all_frozen_diagram_slides
+            )
             pass1_gated_slides = set()
             for slide_num in non_frozen_diagram_slides:
                 analysis_item = slide_analyses.get(slide_num)
@@ -774,7 +903,7 @@ class FolioConverter:
                     image_results=image_results,
                     slide_texts=slide_texts,
                     cache_dir=deck_dir,
-                    force_miss=no_cache,
+                    force_miss=force_analysis_miss,
                     provider_name=profile.provider,
                     model=profile.model,
                     api_key_env=profile.api_key_env,
@@ -782,6 +911,14 @@ class FolioConverter:
                     all_provider_settings=all_provider_settings,
                     slide_numbers=sorted(diagram_extract_slides),
                     diagram_max_tokens=self.config.conversion.diagram_max_tokens,
+                    **(
+                        {
+                            "provider_client": provider_client,
+                            "fallback_provider_clients": fallback_provider_clients,
+                        }
+                        if prepared_clients
+                        else {}
+                    ),
                 )
                 # Merge stats (diagram pass is additive, not replacing pass1)
                 pass1_stats = pass1_stats.merge(diagram_stats)
@@ -822,7 +959,7 @@ class FolioConverter:
             # Stage 4b: Optional depth pass
             effective_passes = passes if passes is not None else self.config.conversion.default_passes
             pass2_meta = None
-            if effective_passes >= 2:
+            if effective_passes >= 2 and preflight_mode != "skip":
                 logger.info("  Running depth pass (Pass 2)...")
                 slide_analyses, pass2_stats, pass2_meta = analysis.analyze_slides_deep(
                     pass1_results=slide_analyses,
@@ -832,12 +969,20 @@ class FolioConverter:
                     cache_dir=deck_dir,
                     density_threshold=self.config.conversion.density_threshold,
                     skip_slides=blank_slides | diagram_like_slides,
-                    force_miss=no_cache,
+                    force_miss=force_analysis_miss,
                     provider_name=profile.provider,
                     api_key_env=profile.api_key_env,
                     base_url_env=profile.base_url_env,
                     fallback_profiles=fallback_profiles_list,
                     all_provider_settings=all_provider_settings,
+                    **(
+                        {
+                            "provider_client": provider_client,
+                            "fallback_provider_clients": fallback_provider_clients,
+                        }
+                        if prepared_clients
+                        else {}
+                    ),
                 )
                 combined_stats = pass1_stats.merge(pass2_stats)
             else:
@@ -926,10 +1071,30 @@ class FolioConverter:
                 "fallback_used": any_fallback,
                 "mixed_providers": mixed_providers,
                 "status": "executed",
+                "model_policy_version": MODEL_POLICY_VERSION,
+                "model_semantic_class": model_semantic_class,
                 "pass1": pass1_meta_dict,
                 "pass2": pass2_meta_dict,
             },
         }
+        if preflight_mode == "skip":
+            llm_meta = {
+                "convert": {
+                    "requested_profile": llm_profile or profile.name,
+                    "profile": profile.name,
+                    "provider": profile.provider,
+                    "model": profile.model,
+                    "fallback_used": False,
+                    "mixed_providers": False,
+                    "status": "skipped",
+                    "model_policy_version": MODEL_POLICY_VERSION,
+                    "model_semantic_class": model_semantic_class,
+                    "preflight_mode": "skip",
+                    "preflight_reason": _preflight_reason_code(preflight_report),
+                    "pass1": {"status": "skipped", "reason": "preflight_skip"},
+                    "pass2": {"status": "skipped", "reason": "preflight_skip"},
+                },
+            }
 
         # FR-700: Compute review state
         existing_review_status = None
@@ -944,6 +1109,14 @@ class FolioConverter:
             existing_review_status=existing_review_status,
             known_blank_slides=blank_slides,
         )
+        if preflight_mode == "skip":
+            review_assessment = analysis.ReviewAssessment(
+                review_status="flagged",
+                review_flags=sorted(
+                    set(review_assessment.review_flags) | {"analysis_unavailable"}
+                ),
+                extraction_confidence=None,
+            )
 
         # PR 6: Emit standalone diagram notes (after review state, before frontmatter)
         diagram_note_refs = emit_diagram_notes(

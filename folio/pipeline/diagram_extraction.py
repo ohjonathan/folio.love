@@ -13,15 +13,17 @@ import json
 import logging
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from PIL import Image
 
 from ..llm.runtime import RateLimiter, execute_with_retry
+from ..llm.model_policy import default_model_for_provider
 from ..llm.types import (
     ImagePart,
+    FallbackProviderClient,
     ProviderClient,
     ProviderInput,
     ProviderOutput,
@@ -1311,21 +1313,66 @@ def _call_llm(
     settings: ProviderRuntimeSettings,
     limiter: RateLimiter,
     max_tokens: int = 4096,
+    fallback_chain: list[FallbackProviderClient] | None = None,
+    all_provider_settings: dict[str, ProviderRuntimeSettings] | None = None,
+    fallback_limiters: dict[str, RateLimiter] | None = None,
 ) -> tuple[ProviderOutput | None, TokenUsage]:
-    """Make a single LLM call with retry. Returns (output, usage)."""
-    inp = ProviderInput(
-        prompt=prompt,
-        images=image_parts,
-        max_tokens=max_tokens,
-        temperature=0.0,
-        require_store_false=settings.require_store_false,
-    )
-    try:
-        output = execute_with_retry(provider, client, model, inp, settings, limiter)
-        return output, output.usage
-    except Exception as e:
-        logger.warning("Diagram LLM call failed: %s", e)
-        return None, TokenUsage()
+    """Make one diagram call, advancing through only frozen usable fallbacks."""
+    attempts = [(provider, client, model, settings, limiter, "primary")]
+    provider_settings = all_provider_settings or {}
+    limiter_by_provider = fallback_limiters or {}
+    for fallback_provider, fallback_client, fallback_model, fallback_name in (
+        fallback_chain or []
+    ):
+        fallback_settings = provider_settings.get(
+            fallback_name,
+            ProviderRuntimeSettings(),
+        )
+        fallback_limiter = limiter_by_provider.setdefault(
+            fallback_name,
+            RateLimiter(
+                rpm_limit=fallback_settings.rate_limit_rpm,
+                tpm_limit=fallback_settings.rate_limit_tpm,
+            ),
+        )
+        attempts.append(
+            (
+                fallback_provider,
+                fallback_client,
+                fallback_model,
+                fallback_settings,
+                fallback_limiter,
+                fallback_name,
+            )
+        )
+
+    for attempt_provider, attempt_client, attempt_model, attempt_settings, attempt_limiter, attempt_name in attempts:
+        inp = ProviderInput(
+            prompt=prompt,
+            images=image_parts,
+            max_tokens=max_tokens,
+            temperature=0.0,
+            require_store_false=attempt_settings.require_store_false,
+        )
+        try:
+            output = execute_with_retry(
+                attempt_provider,
+                attempt_client,
+                attempt_model,
+                inp,
+                attempt_settings,
+                attempt_limiter,
+            )
+            if not output.provider_name or not output.model_name:
+                output = replace(
+                    output,
+                    provider_name=output.provider_name or attempt_name,
+                    model_name=output.model_name or attempt_model,
+                )
+            return output, output.usage
+        except Exception as exc:
+            logger.warning("Diagram LLM call failed for '%s': %s", attempt_name, exc)
+    return None, TokenUsage()
 
 
 # ---------------------------------------------------------------------------
@@ -1353,10 +1400,11 @@ def analyze_diagram_pages(
     cache_dir: Path | None = None,
     force_miss: bool = False,
     provider_name: str = "anthropic",
-    model: str = "claude-sonnet-4-20250514",
+    model: str = default_model_for_provider("anthropic"),
     api_key_env: str = "",
     base_url_env: str = "",
     provider_client: ProviderClient | None = None,
+    fallback_provider_clients: list[FallbackProviderClient] | None = None,
     all_provider_settings: dict[str, ProviderRuntimeSettings] | None = None,
     slide_numbers: list[int] | None = None,
     diagram_max_tokens: int = 16384,
@@ -1378,6 +1426,7 @@ def analyze_diagram_pages(
         api_key_env: API key env var.
         base_url_env: Optional base URL env var for custom gateways.
         provider_client: Optional pre-created (provider, client) tuple.
+        fallback_provider_clients: Frozen usable fallback provider/client tuples.
         all_provider_settings: Per-provider runtime settings.
         slide_numbers: Which slides to process (diagram/mixed only).
 
@@ -1415,6 +1464,33 @@ def analyze_diagram_pages(
         return pass1_results, stats, stage_meta
 
     provider, client = resolved_provider_client
+    fallback_chain = list(fallback_provider_clients or [])
+    fallback_limiters: dict[str, RateLimiter] = {}
+
+    def call_diagram_llm(
+        call_provider,
+        call_client,
+        call_model: str,
+        call_prompt: str,
+        call_images: tuple[ImagePart, ...],
+        call_settings: ProviderRuntimeSettings,
+        call_limiter: RateLimiter,
+        *,
+        max_tokens: int = 4096,
+    ) -> tuple[ProviderOutput | None, TokenUsage]:
+        return _call_llm(
+            call_provider,
+            call_client,
+            call_model,
+            call_prompt,
+            call_images,
+            call_settings,
+            call_limiter,
+            max_tokens=max_tokens,
+            fallback_chain=fallback_chain,
+            all_provider_settings=_all_settings,
+            fallback_limiters=fallback_limiters,
+        )
 
     # Load caches (S-NEW-2/S1: removed dead pass_a_cache load)
     final_cache = {} if force_miss else diagram_cache.load_stage_cache(
@@ -1499,6 +1575,22 @@ def analyze_diagram_pages(
 
         stats.misses += 1
         logger.info("Diagram extraction slide %d...", slide_num)
+        slide_provider_name = provider_name
+        slide_model_name = model
+        pass_a_provider_name = provider_name
+        pass_a_model_name = model
+
+        def record_provider(output: ProviderOutput | None) -> tuple[str, str]:
+            nonlocal slide_provider_name, slide_model_name
+            if output is None:
+                return slide_provider_name, slide_model_name
+            slide_provider_name = output.provider_name or provider_name
+            slide_model_name = output.model_name or model
+            if slide_provider_name != provider_name:
+                stage_meta.fallback_activated = True
+                stage_meta.fallback_provider = slide_provider_name
+                stage_meta.fallback_model = slide_model_name
+            return slide_provider_name, slide_model_name
 
         pass_a_images = _select_pass_a_images(page_img, profile)
 
@@ -1509,11 +1601,12 @@ def analyze_diagram_pages(
 
         # Stage 1: Use explicit token budget from config, clamped to proposal ceiling
         pass_a_requested_tokens = min(diagram_max_tokens, 32768)
-        pass_a_out, pass_a_usage = _call_llm(
+        pass_a_out, pass_a_usage = call_diagram_llm(
             provider, client, model, pass_a_prompt,
             pass_a_images, primary_settings, limiter,
             max_tokens=pass_a_requested_tokens,
         )
+        pass_a_provider_name, pass_a_model_name = record_provider(pass_a_out)
 
         total_usage = pass_a_usage
 
@@ -1536,11 +1629,12 @@ def analyze_diagram_pages(
                 slide_num,
             )
             reduced_images = _reduced_pass_a_images(page_img)
-            reduced_out, reduced_usage = _call_llm(
+            reduced_out, reduced_usage = call_diagram_llm(
                 provider, client, model, pass_a_prompt,
                 reduced_images, primary_settings, limiter,
                 max_tokens=pass_a_requested_tokens,
             )
+            reduced_provider_name, reduced_model_name = record_provider(reduced_out)
             total_usage = TokenUsage(
                 input_tokens=total_usage.input_tokens + reduced_usage.input_tokens,
                 output_tokens=total_usage.output_tokens + reduced_usage.output_tokens,
@@ -1551,6 +1645,8 @@ def analyze_diagram_pages(
                 pass_a_images = reduced_images
                 pass_a_truncated = reduced_out.truncated
                 pass_a_raw_len = len(reduced_out.raw_text)
+                pass_a_provider_name = reduced_provider_name
+                pass_a_model_name = reduced_model_name
                 payload_reduction_succeeded = True
 
         if pass_a_out is None or not pass_a_out.raw_text:
@@ -1593,11 +1689,12 @@ def analyze_diagram_pages(
                     slide_num, pass_a_requested_tokens,
                     pre_retry_raw is not None, escalated_tokens,
                 )
-                retry_out, retry_usage = _call_llm(
+                retry_out, retry_usage = call_diagram_llm(
                     provider, client, model, pass_a_prompt,
                     pass_a_images, primary_settings, limiter,
                     max_tokens=escalated_tokens,
                 )
+                retry_provider_name, retry_model_name = record_provider(retry_out)
                 total_usage = TokenUsage(
                     input_tokens=total_usage.input_tokens + retry_usage.input_tokens,
                     output_tokens=total_usage.output_tokens + retry_usage.output_tokens,
@@ -1606,6 +1703,8 @@ def analyze_diagram_pages(
                 if retry_out and retry_out.raw_text:
                     pass_a_raw_len = len(retry_out.raw_text)
                     pass_a_truncated = retry_out.truncated
+                    pass_a_provider_name = retry_provider_name
+                    pass_a_model_name = retry_model_name
                     retry_parsed = _extract_diagram_json(retry_out.raw_text)
                     if retry_parsed is not None:
                         pass_a_raw = retry_parsed
@@ -1710,10 +1809,11 @@ def analyze_diagram_pages(
             "$text_inventory", text_inventory
         ).replace("$current_graph", current_graph_json)
 
-        pass_b_out, pass_b_usage = _call_llm(
+        pass_b_out, pass_b_usage = call_diagram_llm(
             provider, client, model, pass_b_prompt,
             pass_a_images, primary_settings, limiter,
         )
+        record_provider(pass_b_out)
         total_usage = TokenUsage(
             input_tokens=total_usage.input_tokens + pass_b_usage.input_tokens,
             output_tokens=total_usage.output_tokens + pass_b_usage.output_tokens,
@@ -1806,11 +1906,12 @@ def analyze_diagram_pages(
                     node_bboxes=batch_bboxes or None,
                 )
 
-                pass_c_out, pass_c_usage = _call_llm(
+                pass_c_out, pass_c_usage = call_diagram_llm(
                     provider, client, model, pass_c_prompt,
                     batch_images, primary_settings, limiter,
                     max_tokens=2048,
                 )
+                record_provider(pass_c_out)
                 total_usage = TokenUsage(
                     input_tokens=total_usage.input_tokens + pass_c_usage.input_tokens,
                     output_tokens=total_usage.output_tokens + pass_c_usage.output_tokens,
@@ -1904,11 +2005,12 @@ def analyze_diagram_pages(
                 except Exception:
                     sweep_images = pass_a_images  # fallback to global
 
-                sweep_out, sweep_usage = _call_llm(
+                sweep_out, sweep_usage = call_diagram_llm(
                     provider, client, model, sweep_prompt,
                     sweep_images, primary_settings, limiter,
                     max_tokens=2048,
                 )
+                record_provider(sweep_out)
                 total_usage = TokenUsage(
                     input_tokens=total_usage.input_tokens + sweep_usage.input_tokens,
                     output_tokens=total_usage.output_tokens + sweep_usage.output_tokens,
@@ -2022,8 +2124,8 @@ def analyze_diagram_pages(
 
         # Populate _extraction_metadata
         analysis._extraction_metadata = {
-            "pass_a_model": model,
-            "pass_a_provider": provider_name,
+            "pass_a_model": pass_a_model_name,
+            "pass_a_provider": pass_a_provider_name,
             "pass_a_requested_max_tokens": pass_a_requested_tokens,
             "pass_a_truncated": pass_a_truncated,
             "pass_a_raw_response_length": pass_a_raw_len,
@@ -2051,7 +2153,10 @@ def analyze_diagram_pages(
 
         # Record per-slide usage and provenance
         stage_meta.per_slide_usage[slide_num] = total_usage
-        stage_meta.per_slide_providers[slide_num] = (provider_name, model)
+        stage_meta.per_slide_providers[slide_num] = (
+            slide_provider_name,
+            slide_model_name,
+        )
         stage_meta.usage_total = TokenUsage(
             input_tokens=stage_meta.usage_total.input_tokens + total_usage.input_tokens,
             output_tokens=stage_meta.usage_total.output_tokens + total_usage.output_tokens,

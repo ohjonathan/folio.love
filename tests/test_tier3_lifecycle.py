@@ -378,7 +378,8 @@ class TestTier3Lifecycle:
             created_entities=[],
         )
 
-        with patch("folio.ingest.analyze_interaction_text", return_value=mock_analysis), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.ingest.analyze_interaction_text", return_value=mock_analysis), \
              patch("folio.ingest.resolve_interaction_entities", return_value=mock_resolution):
             result = runner.invoke(cli, [
                 "ingest", str(transcript_src),

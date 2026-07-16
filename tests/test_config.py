@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from folio.config import FolioConfig
+from folio.config import FolioConfig, load_selected_env_file
+from folio.llm.types import ProviderConfigurationError
 
 
 class TestNullYAMLSections:
@@ -17,7 +18,7 @@ class TestNullYAMLSections:
             f.flush()
             config = FolioConfig.load(Path(f.name))
         assert config.llm.provider == "anthropic"
-        assert config.llm.model == "claude-sonnet-4-20250514"
+        assert config.llm.model == "claude-sonnet-4-6"
 
     def test_conversion_null(self):
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
@@ -80,7 +81,7 @@ class TestLLMProfiles:
         profile = config.llm.resolve_profile()
         assert profile.name == "default"
         assert profile.provider == "anthropic"
-        assert profile.model == "claude-sonnet-4-20250514"
+        assert profile.model == "claude-sonnet-4-6"
 
     def test_override_profile_resolution(self):
         from folio.config import LLMProfile, LLMConfig, LLMRoute
@@ -548,3 +549,300 @@ class TestLargeDocumentWarnPages:
         from folio.config import ConversionConfig
         with pytest.raises(ValueError, match="large_document_warn_pages"):
             FolioConfig(conversion=ConversionConfig(large_document_warn_pages=-1))
+
+
+class TestV16ModelDefaults:
+    def test_missing_profile_model_is_provider_aware(self, tmp_path):
+        path = tmp_path / "folio.yaml"
+        path.write_text(
+            "llm:\n"
+            "  profiles:\n"
+            "    primary:\n"
+            "      provider: openai\n"
+            "    backup:\n"
+            "      provider: google\n"
+            "  routing:\n"
+            "    default:\n"
+            "      primary: primary\n",
+            encoding="utf-8",
+        )
+        config = FolioConfig.load(path)
+        assert config.llm.profiles["primary"].model == "gpt-5.6-terra"
+        assert config.llm.profiles["backup"].model == "gemini-3.5-flash"
+
+    def test_explicit_model_is_preserved_byte_for_byte(self, tmp_path):
+        path = tmp_path / "folio.yaml"
+        path.write_text(
+            "llm:\n"
+            "  profiles:\n"
+            "    primary:\n"
+            "      provider: google\n"
+            "      model: '  gemini-private-latest  '\n"
+            "  routing:\n"
+            "    default:\n"
+            "      primary: primary\n",
+            encoding="utf-8",
+        )
+        config = FolioConfig.load(path)
+        assert config.llm.profiles["primary"].model == "  gemini-private-latest  "
+
+    @pytest.mark.parametrize(
+        ("field", "value", "message"),
+        [
+            ("model", 0, "model must be a non-empty string"),
+            ("api_key_env", None, "api_key_env must be a string"),
+        ],
+    )
+    def test_falsey_non_string_profile_values_are_not_silently_defaulted(
+        self, field, value, message
+    ):
+        from folio.config import LLMConfig, LLMProfile, LLMRoute
+
+        kwargs = {field: value}
+        profile = LLMProfile(name="primary", provider="openai", **kwargs)
+        with pytest.raises(ValueError, match=message):
+            FolioConfig(
+                llm=LLMConfig(
+                    profiles={"primary": profile},
+                    routing={"default": LLMRoute(primary="primary")},
+                )
+            )
+
+
+class TestV16ConfigStructure:
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            ("- not\n- a\n- mapping\n", "root must be a mapping"),
+            ("llm: [not-a-mapping]\n", "llm must be a mapping"),
+            ("conversion: [not-a-mapping]\n", "conversion must be a mapping"),
+            ("providers: [not-a-mapping]\n", "providers must be a mapping"),
+        ],
+    )
+    def test_structurally_invalid_sections_fail_with_safe_value_errors(
+        self, tmp_path, content, message
+    ):
+        path = tmp_path / "folio.yaml"
+        path.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            FolioConfig.load(path)
+
+
+class TestEnvFileConfiguration:
+    def test_records_raw_value_and_actual_config_location(self, tmp_path):
+        config_path = tmp_path / "nested" / "folio.yaml"
+        config_path.parent.mkdir()
+        config_path.write_text("env_file: secrets/.folio.env\n", encoding="utf-8")
+        config = FolioConfig.load(config_path)
+        assert config.env_file == "secrets/.folio.env"
+        assert config.config_path == config_path.resolve()
+        assert config.config_dir == config_path.parent.resolve()
+        assert config.resolve_env_file_path() == config_path.parent / "secrets/.folio.env"
+
+    def test_missing_requested_config_still_retains_location(self, tmp_path):
+        config_path = tmp_path / "missing" / "folio.yaml"
+        config = FolioConfig.load(config_path)
+        assert config.config_path == config_path.resolve()
+        assert config.config_dir == config_path.parent.resolve()
+
+    def test_empty_env_file_value_is_structurally_invalid(self, tmp_path):
+        path = tmp_path / "folio.yaml"
+        path.write_text("env_file: ''\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="env_file"):
+            FolioConfig.load(path)
+
+
+class TestSelectedEnvFileParser:
+    def test_literal_values_and_selected_names_only(self, tmp_path):
+        path = tmp_path / ".folio.env"
+        path.write_text(
+            "  # full-line comment\n"
+            "UNRELATED=discard-me\n"
+            "BROKEN UNSELECTED RECORD\n"
+            "SELECTED_TOKEN=  key#'\\\\=value  \n"
+            "SELECTED_GATEWAY=https://gateway.example/internal\n",
+            encoding="utf-8",
+        )
+        values = load_selected_env_file(path, {"SELECTED_TOKEN", "SELECTED_GATEWAY"})
+        assert values == {
+            "SELECTED_TOKEN": "  key#'\\\\=value  ",
+            "SELECTED_GATEWAY": "https://gateway.example/internal",
+        }
+
+    def test_duplicate_selected_name_is_rejected(self, tmp_path):
+        path = tmp_path / ".folio.env"
+        path.write_text("SELECTED_TOKEN=one\nSELECTED_TOKEN=two\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="Duplicate selected"):
+            load_selected_env_file(path, {"SELECTED_TOKEN"})
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            "SELECTED_TOKEN",
+            " SELECTED_TOKEN=value",
+            "export SELECTED_TOKEN=value",
+            "SELECTED_TOKEN =value",
+        ],
+    )
+    def test_malformed_selected_record_is_rejected(self, tmp_path, record):
+        path = tmp_path / ".folio.env"
+        path.write_text(record + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="Malformed selected"):
+            load_selected_env_file(path, {"SELECTED_TOKEN"})
+
+    def test_symlink_and_non_regular_paths_are_rejected(self, tmp_path):
+        real = tmp_path / "real.env"
+        real.write_text("SELECTED_TOKEN=value\n", encoding="utf-8")
+        link = tmp_path / "linked.env"
+        link.symlink_to(real)
+        with pytest.raises(ValueError, match="symlink"):
+            load_selected_env_file(link, {"SELECTED_TOKEN"})
+        dangling = tmp_path / "dangling.env"
+        dangling.symlink_to(tmp_path / "missing.env")
+        with pytest.raises(ValueError, match="symlink"):
+            load_selected_env_file(dangling, {"SELECTED_TOKEN"})
+        with pytest.raises(ValueError, match="regular file"):
+            load_selected_env_file(tmp_path, {"SELECTED_TOKEN"})
+
+
+class TestCredentialCohorts:
+    @staticmethod
+    def _config(tmp_path):
+        config_path = tmp_path / "folio.yaml"
+        config_path.write_text(
+            "env_file: .folio.env\n"
+            "llm:\n"
+            "  profiles:\n"
+            "    primary:\n"
+            "      provider: openai\n"
+            "      model: gpt-private\n"
+            "      api_key_env: OPENAI_KEY\n"
+            "      base_url_env: OPENAI_GATEWAY\n"
+            "    backup:\n"
+            "      provider: google\n"
+            "      model: gemini-private\n"
+            "      api_key_env: GEMINI_KEY\n"
+            "  routing:\n"
+            "    default:\n"
+            "      primary: primary\n"
+            "      fallbacks: [backup]\n",
+            encoding="utf-8",
+        )
+        return FolioConfig.load(config_path)
+
+    def test_env_file_cohort_resolves_exact_values(self, tmp_path):
+        config = self._config(tmp_path)
+        (tmp_path / ".folio.env").write_text(
+            "OPENAI_KEY=  secret#'\\\\=bytes  \n"
+            "OPENAI_GATEWAY=http://gateway.internal/v1\n"
+            "UNRELATED=ignored\n",
+            encoding="utf-8",
+        )
+        profile = config.llm.profiles["primary"]
+        resolved = config.resolve_profile_credentials(profile, environ={})
+        assert resolved.source == "env_file"
+        assert resolved.api_key == "  secret#'\\\\=bytes  "
+        assert resolved.base_url == "http://gateway.internal/v1"
+        assert "secret" not in repr(resolved)
+        assert "gateway.internal" not in repr(resolved)
+
+    def test_process_presence_selects_complete_process_cohort(self, tmp_path):
+        config = self._config(tmp_path)
+        (tmp_path / ".folio.env").write_text(
+            "OPENAI_KEY=file-key\n"
+            "OPENAI_GATEWAY=https://file-gateway.example\n",
+            encoding="utf-8",
+        )
+        profile = config.llm.profiles["primary"]
+        with pytest.raises(ProviderConfigurationError) as captured:
+            config.resolve_profile_credentials(
+                profile,
+                environ={"OPENAI_KEY": "process-key"},
+            )
+        assert captured.value.code == "missing_base_url"
+        assert "file-gateway" not in str(captured.value)
+
+    def test_blank_process_key_does_not_fall_back_to_env_file(self, tmp_path):
+        config = self._config(tmp_path)
+        (tmp_path / ".folio.env").write_text(
+            "OPENAI_KEY=file-key\n"
+            "OPENAI_GATEWAY=https://gateway.example\n",
+            encoding="utf-8",
+        )
+        profile = config.llm.profiles["primary"]
+        with pytest.raises(ProviderConfigurationError) as captured:
+            config.resolve_profile_credentials(
+                profile,
+                environ={
+                    "OPENAI_KEY": "",
+                    "OPENAI_GATEWAY": "https://process.example",
+                },
+            )
+        assert captured.value.code == "missing_api_key"
+
+    def test_profiles_choose_independent_sources(self, tmp_path):
+        config = self._config(tmp_path)
+        (tmp_path / ".folio.env").write_text(
+            "OPENAI_KEY=file-key\n"
+            "OPENAI_GATEWAY=https://file.example\n"
+            "GEMINI_KEY=file-gemini-key\n",
+            encoding="utf-8",
+        )
+        profiles = tuple(config.llm.profiles.values())
+        process = {
+            "OPENAI_KEY": "process-key",
+            "OPENAI_GATEWAY": "https://process.example",
+        }
+        env_values = config.load_env_file_for_profiles(profiles, environ=process)
+        assert "OPENAI_KEY" not in env_values
+        assert env_values == {"GEMINI_KEY": "file-gemini-key"}
+        primary = config.resolve_profile_credentials(
+            config.llm.profiles["primary"],
+            environ=process,
+            env_values=env_values,
+        )
+        backup = config.resolve_profile_credentials(
+            config.llm.profiles["backup"],
+            environ=process,
+            env_values=env_values,
+        )
+        assert primary.source == "process"
+        assert backup.source == "env_file"
+
+    def test_invalid_gateway_is_sanitized(self, tmp_path):
+        config = self._config(tmp_path)
+        unsafe = "https://user:password@gateway.example/path?secret=value"
+        (tmp_path / ".folio.env").write_text(
+            f"OPENAI_KEY=key\nOPENAI_GATEWAY={unsafe}\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ProviderConfigurationError) as captured:
+            config.resolve_profile_credentials(
+                config.llm.profiles["primary"],
+                environ={},
+            )
+        assert captured.value.code == "invalid_base_url"
+        assert unsafe not in str(captured.value)
+        assert unsafe not in repr(captured.value)
+
+
+class TestV16EnvironmentNameValidation:
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [("api_key_env", "BAD-NAME"), ("base_url_env", "9BAD")],
+    )
+    def test_profile_environment_names_are_validated(self, tmp_path, field, value):
+        path = tmp_path / "folio.yaml"
+        path.write_text(
+            "llm:\n"
+            "  profiles:\n"
+            "    primary:\n"
+            "      provider: openai\n"
+            f"      {field}: {value}\n"
+            "  routing:\n"
+            "    default:\n"
+            "      primary: primary\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match=field):
+            FolioConfig.load(path)

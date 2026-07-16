@@ -7,6 +7,43 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
 
 ## [Unreleased]
 
+## [v1.6.0] — Unreleased
+
+### Added
+
+- `folio doctor [SOURCE_OR_DIRECTORY]` reports source, extraction, renderer,
+  credential, gateway, model, fallback, and model-policy readiness through a
+  stable `1.0` JSON envelope or human-readable `PASS|WARN|FAIL|SKIP` checks.
+- `folio setup llm` safely configures a profile using hidden API-key input,
+  an ignored mode-0600 `.folio.env`, bounded model validation, atomic writes,
+  and explicit enterprise gateway routing.
+- `--require-llm` is available on `convert`, `batch`, and transcript `ingest`
+  for operators who want LLM readiness to be fatal instead of degraded.
+- Top-level `env_file: .folio.env` support loads only names referenced by the
+  selected route and keeps each profile's process/env-file credential cohort
+  complete.
+
+### Changed
+
+- Plain `pip install folio-love` now installs `markitdown[pptx]>=0.1`, so PPTX
+  text extraction is available without a separate optional install.
+- Setup defaults use the dated model policy: Anthropic `claude-sonnet-4-6`,
+  OpenAI `gpt-5.6-terra`, and Google `gemini-3.5-flash`. Explicit configured
+  model IDs are never changed automatically.
+- CLI conversion, batch, and transcript ingest perform one shared preflight
+  before output. Optional LLM unavailability suppresses downstream provider
+  calls and saves visibly flagged degraded output; strict mode creates no
+  output.
+
+### Security
+
+- Explicit gateway configuration fails closed when its environment variable is
+  missing or invalid; enterprise credentials never fall back to public SDK
+  endpoints.
+- Setup refuses symlinked or Git-tracked secret destinations, verifies the
+  effective `/.folio.env` ignore rule, and never accepts an API key as a
+  command-line option.
+
 ## [v1.5.2] — 2026-07-15
 
 ### Fixed

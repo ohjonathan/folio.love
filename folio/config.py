@@ -2,13 +2,20 @@
 
 from dataclasses import dataclass, field
 import logging
+import os
 from pathlib import Path
 import re
-from typing import Optional
+from typing import Iterable, Mapping, Optional
 
 import yaml
 
-from .llm.types import ProviderRuntimeSettings
+from .llm.model_policy import default_model_for_provider
+from .llm.types import (
+    ProviderConfigurationError,
+    ProviderRuntimeSettings,
+    ResolvedCredentials,
+    validate_gateway_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +65,8 @@ _DEFAULT_API_KEY_ENV = {
     "google": "GEMINI_API_KEY",
 }
 
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
 
 @dataclass
 class SourceConfig:
@@ -72,12 +81,22 @@ class LLMProfile:
     """A named LLM configuration profile."""
     name: str
     provider: str = "anthropic"
-    model: str = "claude-sonnet-4-20250514"
+    model: str = ""
     api_key_env: str = ""  # Defaults via _DEFAULT_API_KEY_ENV
     base_url_env: str = ""
 
     def __post_init__(self):
-        if not self.api_key_env:
+        # Only an omitted/blank string selects the dated provider default.
+        # Other false-y values are structural errors and must not be silently
+        # rewritten into a valid-looking profile.
+        if self.model == "" and isinstance(self.provider, str):
+            try:
+                self.model = default_model_for_provider(self.provider)
+            except ValueError:
+                # Preserve the existing unsupported-provider validation path,
+                # which can report the profile name and supported providers.
+                self.model = ""
+        if self.api_key_env == "" and isinstance(self.provider, str):
             self.api_key_env = _DEFAULT_API_KEY_ENV.get(
                 self.provider, f"{self.provider.upper().replace('-', '_')}_API_KEY"
             )
@@ -102,7 +121,7 @@ class LLMConfig:
 
     # Legacy fields for backward compat (used when no profiles section exists)
     provider: str = "anthropic"
-    model: str = "claude-sonnet-4-20250514"
+    model: str = field(default_factory=lambda: default_model_for_provider("anthropic"))
 
     def resolve_profile(self, override: str | None = None,
                         task: str = "convert") -> LLMProfile:
@@ -223,6 +242,8 @@ class FolioConfig:
     providers: dict[str, ProviderRuntimeSettings] = field(
         default_factory=lambda: dict(_DEFAULT_PROVIDER_SETTINGS)
     )
+    env_file: Optional[str] = None
+    config_path: Optional[Path] = None
     config_dir: Optional[Path] = None  # directory containing folio.yaml
 
     def __post_init__(self):
@@ -230,6 +251,14 @@ class FolioConfig:
 
     def _validate(self):
         """Validate config values have correct types and ranges."""
+        if self.env_file is not None:
+            if not isinstance(self.env_file, str) or not self.env_file:
+                raise ValueError("env_file must be a non-empty string when configured")
+        if self.config_path is not None and not isinstance(self.config_path, Path):
+            raise ValueError("config_path must be a pathlib.Path when configured")
+        if self.config_dir is not None and not isinstance(self.config_dir, Path):
+            raise ValueError("config_dir must be a pathlib.Path when configured")
+
         c = self.conversion
         if not isinstance(c.image_dpi, int) or c.image_dpi <= 0:
             raise ValueError(f"image_dpi must be a positive integer, got {c.image_dpi!r}")
@@ -340,7 +369,7 @@ class FolioConfig:
 
         # Validate profile names (spec §3.2)
         for pname in self.llm.profiles:
-            if not _PROFILE_NAME_RE.match(pname):
+            if not isinstance(pname, str) or not _PROFILE_NAME_RE.match(pname):
                 raise ValueError(
                     f"LLM profile name '{pname}' does not match required pattern "
                     f"'^[a-z][a-z0-9_]*$' (spec §3.2)"
@@ -348,15 +377,37 @@ class FolioConfig:
 
         # Validate providers
         for pname, profile in self.llm.profiles.items():
-            if profile.provider not in _SUPPORTED_PROVIDERS:
+            if (
+                not isinstance(profile.provider, str)
+                or profile.provider not in _SUPPORTED_PROVIDERS
+            ):
                 raise ValueError(
                     f"LLM profile '{pname}' uses unsupported provider "
                     f"'{profile.provider}'. Supported: {', '.join(sorted(_SUPPORTED_PROVIDERS))}"
+                )
+            if not isinstance(profile.model, str) or not profile.model:
+                raise ValueError(
+                    f"LLM profile '{pname}' model must be a non-empty string"
+                )
+            if not isinstance(profile.api_key_env, str):
+                raise ValueError(
+                    f"LLM profile '{pname}' api_key_env must be a string, "
+                    f"got {profile.api_key_env!r}"
+                )
+            if not _ENV_NAME_RE.fullmatch(profile.api_key_env):
+                raise ValueError(
+                    f"LLM profile '{pname}' api_key_env must be an environment "
+                    "variable name"
                 )
             if not isinstance(profile.base_url_env, str):
                 raise ValueError(
                     f"LLM profile '{pname}' base_url_env must be a string, "
                     f"got {profile.base_url_env!r}"
+                )
+            if profile.base_url_env and not _ENV_NAME_RE.fullmatch(profile.base_url_env):
+                raise ValueError(
+                    f"LLM profile '{pname}' base_url_env must be an environment "
+                    "variable name"
                 )
 
         # Validate routing.default exists
@@ -391,6 +442,96 @@ class FolioConfig:
                     f"LLM route '{rname}' has duplicate fallback entries: "
                     f"{', '.join(sorted(set(dupes)))}"
                 )
+
+    def resolve_env_file_path(self) -> Optional[Path]:
+        """Resolve the configured env file relative to the config directory."""
+
+        if self.env_file is None:
+            return None
+        path = Path(self.env_file)
+        if path.is_absolute():
+            return path
+        base = self.config_dir or (
+            self.config_path.parent if self.config_path is not None else Path.cwd()
+        )
+        return base / path
+
+    def load_env_file_for_profiles(
+        self,
+        profiles: Iterable[LLMProfile],
+        *,
+        environ: Mapping[str, str] | None = None,
+    ) -> dict[str, str]:
+        """Load only env-file names needed by profiles without process keys.
+
+        Presence of a profile's API-key name in the process environment selects
+        the complete process cohort, even when that value is blank.  Env-file
+        records for such a profile therefore cannot affect resolution.
+        """
+
+        process = os.environ if environ is None else environ
+        selected_names: set[str] = set()
+        for profile in profiles:
+            if profile.api_key_env in process:
+                continue
+            selected_names.add(profile.api_key_env)
+            if profile.base_url_env:
+                selected_names.add(profile.base_url_env)
+        if not selected_names:
+            return {}
+        path = self.resolve_env_file_path()
+        if path is None:
+            return {}
+        return load_selected_env_file(path, selected_names)
+
+    def resolve_profile_credentials(
+        self,
+        profile: LLMProfile,
+        *,
+        environ: Mapping[str, str] | None = None,
+        env_values: Mapping[str, str] | None = None,
+    ) -> ResolvedCredentials:
+        """Resolve one complete process-or-env-file credential cohort."""
+
+        process = os.environ if environ is None else environ
+        if profile.api_key_env in process:
+            source = "process"
+            values = process
+        else:
+            source = "env_file"
+            values = (
+                env_values
+                if env_values is not None
+                else self.load_env_file_for_profiles((profile,), environ=process)
+            )
+
+        api_key = values.get(profile.api_key_env)
+        if not isinstance(api_key, str) or api_key == "":
+            raise ProviderConfigurationError(
+                "missing_api_key",
+                environment_variable=profile.api_key_env,
+            )
+
+        base_url: str | None = None
+        if profile.base_url_env:
+            candidate = values.get(profile.base_url_env)
+            if not isinstance(candidate, str) or candidate == "":
+                raise ProviderConfigurationError(
+                    "missing_base_url",
+                    environment_variable=profile.base_url_env,
+                )
+            base_url = validate_gateway_url(
+                candidate,
+                environment_variable=profile.base_url_env,
+            )
+
+        return ResolvedCredentials(
+            source=source,
+            api_key_env=profile.api_key_env,
+            api_key=api_key,
+            base_url_env=profile.base_url_env,
+            base_url=base_url,
+        )
 
     def resolve_source_roots(self, base_path: Optional[Path] = None) -> list[tuple["SourceConfig", Path]]:
         """Resolve configured source roots to absolute paths.
@@ -447,59 +588,105 @@ class FolioConfig:
     @classmethod
     def load(cls, config_path: Optional[Path] = None) -> "FolioConfig":
         """Load config from folio.yaml, falling back to defaults."""
+        requested_path = Path(config_path).expanduser() if config_path is not None else None
         if config_path is None:
             # Walk up from cwd looking for folio.yaml
             config_path = _find_config()
 
         if config_path is None or not config_path.exists():
-            return cls()
+            if requested_path is None:
+                return cls()
+            resolved = requested_path.resolve()
+            return cls(config_path=resolved, config_dir=resolved.parent)
+
+        config_path = Path(config_path)
 
         with open(config_path) as f:
-            raw = yaml.safe_load(f) or {}
+            loaded = yaml.safe_load(f)
+        if loaded is None:
+            raw: dict = {}
+        elif not isinstance(loaded, dict):
+            raise ValueError("Folio configuration root must be a mapping")
+        else:
+            raw = loaded
 
-        sources = [
-            SourceConfig(**s) for s in raw.get("sources", [])
-        ]
-        llm_raw = raw.get("llm") or {}
-        profiles_raw = llm_raw.get("profiles") or {}
-        routing_raw = llm_raw.get("routing") or {}
+        sources_raw = raw.get("sources")
+        if sources_raw is None:
+            sources_raw = []
+        if not isinstance(sources_raw, list) or any(
+            not isinstance(item, dict) for item in sources_raw
+        ):
+            raise ValueError("sources must be a list of mappings")
+        sources = [SourceConfig(**s) for s in sources_raw]
+
+        llm_value = raw.get("llm")
+        if llm_value is None:
+            llm_raw: dict = {}
+        elif not isinstance(llm_value, dict):
+            raise ValueError("llm must be a mapping")
+        else:
+            llm_raw = llm_value
+
+        profiles_value = llm_raw.get("profiles")
+        if profiles_value is None:
+            profiles_raw: dict = {}
+        elif not isinstance(profiles_value, dict):
+            raise ValueError("llm.profiles must be a mapping")
+        else:
+            profiles_raw = profiles_value
+
+        routing_value = llm_raw.get("routing")
+        if routing_value is None:
+            routing_raw: dict = {}
+        elif not isinstance(routing_value, dict):
+            raise ValueError("llm.routing must be a mapping")
+        else:
+            routing_raw = routing_value
+        legacy_provider = llm_raw.get("provider", "anthropic")
+        legacy_model = llm_raw.get("model")
+        if legacy_model is None and legacy_provider in _DEFAULT_API_KEY_ENV:
+            legacy_model = default_model_for_provider(legacy_provider)
+        elif legacy_model is None:
+            legacy_model = ""
 
         if profiles_raw:
             # New profile-based config (spec §3.1)
             profiles = {}
             for pname, pdata in profiles_raw.items():
-                if isinstance(pdata, dict):
-                    profiles[pname] = LLMProfile(
-                        name=pname,
-                        provider=pdata.get("provider", "anthropic"),
-                        model=pdata.get("model", "claude-sonnet-4-20250514"),
-                        api_key_env=pdata.get("api_key_env", ""),
-                        base_url_env=pdata.get("base_url_env", ""),
-                    )
+                if not isinstance(pdata, dict):
+                    raise ValueError(f"llm.profiles.{pname} must be a mapping")
+                profiles[pname] = LLMProfile(
+                    name=pname,
+                    provider=pdata.get("provider", "anthropic"),
+                    model=pdata.get("model", ""),
+                    api_key_env=pdata.get("api_key_env", ""),
+                    base_url_env=pdata.get("base_url_env", ""),
+                )
             if not profiles:
                 profiles = {"default": LLMProfile(name="default")}
 
             # Parse routing (spec §3.1)
             routing = {}
             for rname, rdata in routing_raw.items():
-                if isinstance(rdata, dict):
-                    routing[rname] = LLMRoute(
-                        primary=rdata.get("primary", ""),
-                        fallbacks=rdata.get("fallbacks", []),
-                    )
+                if not isinstance(rdata, dict):
+                    raise ValueError(f"llm.routing.{rname} must be a mapping")
+                routing[rname] = LLMRoute(
+                    primary=rdata.get("primary", ""),
+                    fallbacks=rdata.get("fallbacks", []),
+                )
 
             # routing.default is required (spec §3.2) — validated by _validate_llm()
 
             llm = LLMConfig(
                 profiles=profiles,
                 routing=routing,
-                provider=llm_raw.get("provider", "anthropic"),
-                model=llm_raw.get("model", "claude-sonnet-4-20250514"),
+                provider=legacy_provider,
+                model=legacy_model,
             )
         else:
             # Legacy flat config (spec §3.4): create synthetic profile + routes
-            provider = llm_raw.get("provider", "anthropic")
-            model = llm_raw.get("model", "claude-sonnet-4-20250514")
+            provider = legacy_provider
+            model = legacy_model
             profile_name = f"default_{provider}"
             profile = LLMProfile(
                 name=profile_name, provider=provider, model=model,
@@ -513,7 +700,13 @@ class FolioConfig:
                 provider=provider,
                 model=model,
             )
-        conv_raw = raw.get("conversion") or {}
+        conversion_value = raw.get("conversion")
+        if conversion_value is None:
+            conv_raw: dict = {}
+        elif not isinstance(conversion_value, dict):
+            raise ValueError("conversion must be a mapping")
+        else:
+            conv_raw = conversion_value
         conversion = ConversionConfig(
             image_dpi=conv_raw.get("image_dpi", 150),
             image_format=conv_raw.get("image_format", "png"),
@@ -531,7 +724,13 @@ class FolioConfig:
         watch = _parse_watch(raw.get("watch") or [])
 
         # Parse provider runtime settings (merge onto defaults)
-        providers_raw = raw.get("providers") or {}
+        providers_value = raw.get("providers")
+        if providers_value is None:
+            providers_raw: dict = {}
+        elif not isinstance(providers_value, dict):
+            raise ValueError("providers must be a mapping")
+        else:
+            providers_raw = providers_value
         providers = dict(_DEFAULT_PROVIDER_SETTINGS)
         for pname, pdata in providers_raw.items():
             if isinstance(pdata, dict) and pname in _DEFAULT_PROVIDER_SETTINGS:
@@ -556,8 +755,11 @@ class FolioConfig:
                     f"Known providers: {', '.join(sorted(_DEFAULT_PROVIDER_SETTINGS))}. "
                     f"Check for typos in folio.yaml."
                 )
+            else:
+                raise ValueError(f"providers.{pname} must be a mapping")
 
-        config_dir = config_path.resolve().parent
+        resolved_config_path = config_path.resolve()
+        config_dir = resolved_config_path.parent
 
         return cls(
             library_root=Path(raw.get("library_root", "./library")),
@@ -567,8 +769,74 @@ class FolioConfig:
             defaults=defaults,
             watch=watch,
             providers=providers,
+            env_file=raw.get("env_file"),
+            config_path=resolved_config_path,
             config_dir=config_dir,
         )
+
+
+def load_selected_env_file(
+    path: Path,
+    selected_names: Iterable[str],
+) -> dict[str, str]:
+    """Parse selected inert ``NAME=VALUE`` records from a regular file.
+
+    Values are returned exactly as written after the first equals sign.  No
+    shell syntax, interpolation, trimming, quoting, or escape processing is
+    performed.  Unselected records are ignored rather than retained.
+    """
+
+    path = Path(path)
+    names = set(selected_names)
+    for name in names:
+        if not isinstance(name, str) or not _ENV_NAME_RE.fullmatch(name):
+            raise ValueError(f"Invalid selected environment-variable name: {name!r}")
+
+    if path.is_symlink():
+        raise ValueError(f"Configured env file must not be a symlink: {path}")
+    if not path.exists():
+        return {}
+    if not path.is_file():
+        raise ValueError(f"Configured env file must be a regular file: {path}")
+
+    retained: dict[str, str] = {}
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(),
+        start=1,
+    ):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if "=" not in line:
+            if _line_mentions_selected_name(line, names):
+                raise ValueError(
+                    f"Malformed selected env record at line {line_number}"
+                )
+            continue
+        name, value = line.split("=", 1)
+        if name not in names:
+            if _line_mentions_selected_name(line, names):
+                raise ValueError(
+                    f"Malformed selected env record at line {line_number}"
+                )
+            continue
+        if not _ENV_NAME_RE.fullmatch(name):
+            raise ValueError(f"Malformed selected env record at line {line_number}")
+        if name in retained:
+            raise ValueError(
+                f"Duplicate selected env record for {name} at line {line_number}"
+            )
+        retained[name] = value
+    return retained
+
+
+def _line_mentions_selected_name(line: str, names: set[str]) -> bool:
+    """Detect malformed shell-ish records that target a selected name."""
+
+    for name in names:
+        pattern = rf"^\s*(?:export\s+)?{re.escape(name)}(?:\s|=|$)"
+        if re.match(pattern, line):
+            return True
+    return False
 
 
 def _find_config() -> Optional[Path]:

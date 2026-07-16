@@ -1,10 +1,17 @@
-manifest_version: "1.6.0"
+manifest_version: "1.14.0"
 id: folio-latest-model-policy-v1-6-0
 slug: folio-latest-model-policy
-summary: Add an explicit model policy layer so Folio can offer opt-in provider "latest" profiles while keeping the default path auditable, release-tested, and safe against model retirement.
+summary: >-
+  Release Folio v1.6.0 as one user-facing reliability design spanning current
+  provider model policy, pre-output dependency and LLM preflight, fail-closed
+  enterprise gateways, a stable folio doctor interface, safe interactive LLM
+  setup, profile-scoped env-file loading, and base-install PPTX extraction so
+  GitHub issue #82 is closed without silently substituting configured models.
 
 user_facing: true
 lifecycle_mode: framework lifecycle
+implementation_sequencing:
+  mode: spec-first
 
 pre_a:
   entry: proposal
@@ -13,62 +20,130 @@ pre_a:
 owners:
   - Jonathan Oh (ohjonathan)
 
+authorship:
+  deliverable_author_families:
+    - gpt
+  structural_orchestrator_families:
+    - codex
+
 scope:
   allowed_paths:
-    - AGENTS.md
+    - .gitignore
     - CHANGELOG.md
-    - Ontos_Context_Map.md
     - README.md
-    - docs/logs/2026-06-24_repo-cleanup-and-publish.md
+    - folio.example.yaml
+    - pyproject.toml
     - docs/trackers/folio-latest-model-policy-v1-6-0.md
     - docs/validation/folio-latest-model-policy-v1-6-0/
+    - docs/validation/tier1_v1_6_0_model_policy_setup_preflight_report.md
+    - docs/validation/tier1_v1_6_0_model_policy_setup_preflight_session_log.md
+    - docs/validation/tier1_v1_6_0_model_policy_setup_preflight_chat_log.md
+    - docs/validation/tier1_v1_6_0_model_policy_setup_preflight_prompt.md
+    - folio/__init__.py
     - folio/cli.py
     - folio/config.py
     - folio/converter.py
+    - folio/ingest.py
+    - folio/preflight.py
+    - folio/setup.py
     - folio/llm/
     - folio/pipeline/analysis.py
     - folio/pipeline/diagram_extraction.py
+    - folio/pipeline/entity_resolution.py
+    - folio/pipeline/interaction_analysis.py
+    - folio/pipeline/normalize.py
+    - folio/pipeline/text.py
     - frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml
+    - tests/llm_mocks.py
     - tests/test_analysis_cache.py
-    - tests/test_cli.py
+    - tests/test_cli_batch.py
+    - tests/test_cli_doctor.py
+    - tests/test_cli_ingest.py
+    - tests/test_cli_setup.py
+    - tests/test_cli_tier2.py
     - tests/test_config.py
+    - tests/test_config_defaults.py
     - tests/test_converter_integration.py
+    - tests/test_diagram_extraction.py
+    - tests/test_diagram_retry.py
+    - tests/test_docx_conversion.py
+    - tests/test_entity_resolution.py
     - tests/test_frontmatter.py
     - tests/test_ingest_integration.py
+    - tests/test_interaction_analysis.py
     - tests/test_llm_metadata_frontmatter.py
     - tests/test_llm_providers.py
+    - tests/test_llm_runtime.py
     - tests/test_model_policy.py
+    - tests/test_normalize.py
+    - tests/test_packaging.py
+    - tests/test_preflight.py
+    - tests/test_text_extraction.py
+    - tests/test_tier3_lifecycle.py
+    - tests/validation/verify_v1_6_plain_install_pptx.sh
   allowed_path_patterns:
     - docs/validation/folio-latest-model-policy-v1-6-0/review-board/folio-latest-model-policy-v1-6-0-*.md
     - docs/validation/folio-latest-model-policy-v1-6-0/review-board/folio-latest-model-policy-v1-6-0-*.yaml
     - docs/validation/folio-latest-model-policy-v1-6-0/review-board/.prompts/folio-latest-model-policy-v1-6-0-*.md
-    - docs/validation/folio-latest-model-policy-v1-6-0/review-board/.raw/folio-latest-model-policy-v1-6-0-*.txt
+    - docs/validation/folio-latest-model-policy-v1-6-0/review-board/.raw/folio-latest-model-policy-v1-6-0-*
+    - docs/validation/folio-latest-model-policy-v1-6-0/review-board/.route-attestation/folio-latest-model-policy-v1-6-0-*
   composition_targets:
     - path: docs/specs/v0.4.0_multi_provider_llm_support_spec.md
-      rationale: Read-through historical source for profile/routing semantics; this deliverable may cite it but must not rewrite the old spec.
+      rationale: >-
+        Read-through source for profile and fallback semantics. This release may
+        cite it but does not retroactively rewrite the historical contract.
       shares_with_deliverable_id: folio-multi-provider-llm-support
     - path: docs/product/02_Product_Requirements_Document.md
-      rationale: Read-through historical product context for LLM metadata and profile names; this deliverable may cite it but should avoid retroactive PRD churn unless a later docs slice owns that update.
+      rationale: >-
+        Read-through product context for graceful degradation and auditable LLM
+        metadata. This slice avoids unrelated PRD churn.
       shares_with_deliverable_id: folio-product-docs
   forbidden_paths:
     - .env
+    - .folio.env
     - .llm-dev/framework/
     - dist/
+    - docs/logs/
     - tests/validation/.env
   forbidden_symbols:
     - "API_KEY="
     - "OPENAI_API_KEY="
     - "ANTHROPIC_API_KEY="
     - "GEMINI_API_KEY="
+  forbidden_symbol_exemptions:
+    - path: frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml
+      reason: >-
+        The manifest declares key-like forbidden symbols for the scope scanner;
+        it contains no credential values or runtime secret material.
+      symbols:
+        - "API_KEY="
+        - "OPENAI_API_KEY="
+        - "ANTHROPIC_API_KEY="
+        - "GEMINI_API_KEY="
+    - path: tests/test_cli_setup.py
+      reason: >-
+        Secret-publication tests assert the exact provider-default environment
+        variable names and use fixed non-credential sentinel values only.
+      symbols:
+        - "API_KEY="
+        - "OPENAI_API_KEY="
+        - "ANTHROPIC_API_KEY="
+        - "GEMINI_API_KEY="
   cardinality_assertions:
-    - name: Runtime default Anthropic model is centralized
-      command: "rg -n 'claude-sonnet-4-20250514|claude-sonnet-4-6' folio/config.py folio/pipeline/analysis.py folio/pipeline/diagram_extraction.py folio/llm | wc -l"
-      expect: "lte:8"
-    - name: Latest policy has tests
-      command: "test -f tests/test_model_policy.py && rg -q 'latest' tests/test_model_policy.py && rg -q 'retire|deprecat|warning' tests/test_model_policy.py"
+    - name: Base install includes the MarkItDown PPTX extra
+      command: "grep -Fq '\"markitdown[pptx]>=0.1\"' pyproject.toml"
       expect: exit-0
-    - name: README documents stable and latest policy modes
-      command: "rg -q 'model_policy|latest' README.md && rg -q 'stable' README.md"
+    - name: Doctor and setup LLM commands are registered
+      command: "./.venv/bin/python -m pytest tests/test_cli_doctor.py tests/test_cli_setup.py -q"
+      expect: exit-0
+    - name: Shared preflight suppresses duplicate and rejected provider calls
+      command: "./.venv/bin/python -m pytest tests/test_preflight.py tests/test_cli_batch.py -q"
+      expect: exit-0
+    - name: Model policy is centralized and explicit IDs remain verbatim
+      command: "./.venv/bin/python -m pytest tests/test_model_policy.py -q"
+      expect: exit-0
+    - name: Validation quartet is present
+      command: "test -f docs/validation/tier1_v1_6_0_model_policy_setup_preflight_report.md && test -f docs/validation/tier1_v1_6_0_model_policy_setup_preflight_session_log.md && test -f docs/validation/tier1_v1_6_0_model_policy_setup_preflight_chat_log.md && test -f docs/validation/tier1_v1_6_0_model_policy_setup_preflight_prompt.md"
       expect: exit-0
 
 artifacts:
@@ -85,26 +160,28 @@ artifacts:
 model_assignments:
   - phase: "-A.proposal"
     assignments:
-      codex: proposal-reviewer
+      gpt: proposal-reviewer
   - phase: A
     assignments:
-      claude-opus: spec-author
+      gpt: spec-author
   - phase: B.1
     assignments:
       claude-sonnet: peer
       codex: alignment
       gemini: adversarial
+      codex-ux: product
   - phase: B.2
     assignments:
       claude-sonnet: peer
       codex: alignment
       gemini: adversarial
+      codex-ux: product
   - phase: B.3
     assignments:
       codex: meta-consolidator
   - phase: C
     assignments:
-      claude-opus: implementation-author
+      gpt: implementation-author
   - phase: D.1
     assignments:
       codex: peer
@@ -113,32 +190,24 @@ model_assignments:
       claude-sonnet: peer
       codex: alignment
       gemini: adversarial
+      codex-ux: product
   - phase: D.3
     assignments:
       codex: meta-consolidator
   - phase: D.4
     assignments:
-      claude-opus: fix-author
+      gpt: fix-author
   - phase: D.5
     assignments:
       codex: verifier
       gemini: verifier
-      claude-sonnet: verifier
+      glm: verifier
   - phase: D.6
     assignments:
       codex: final-approval
   - phase: E
     assignments:
-      gemini: retro
-  - phase: B.1
-    assignments:
-      codex: product
-  - phase: B.2
-    assignments:
-      codex: product
-  - phase: D.2
-    assignments:
-      claude-sonnet: product
+      codex: retro
 
 cli_capability_matrix:
   claude-opus:
@@ -157,115 +226,164 @@ cli_capability_matrix:
     test_runner: true
     doc_index: true
   gemini:
-    shell: false
-    git: false
-    test_runner: false
+    shell: true
+    git: true
+    test_runner: true
     doc_index: true
-    evidence_cap: static-inspection
     fallback_models:
       - gemini-3.1-pro-preview
       - gemini-2.5-pro
       - gemini-2.5-flash
-    writes_files_non_interactively: false
+    writes_files_non_interactively: true
+  glm:
+    shell: true
+    git: true
+    test_runner: true
+    doc_index: true
+    writes_files_non_interactively: true
+  gpt:
+    shell: true
+    git: true
+    test_runner: true
+    doc_index: true
+    writes_files_non_interactively: true
+  codex-ux:
+    shell: true
+    git: true
+    test_runner: true
+    doc_index: true
+    writes_files_non_interactively: true
 
 smoke_checks:
   - phase: C
     checks:
-      - name: focused model-policy tests pass
-        command: ./.venv/bin/python -m pytest tests/test_config.py tests/test_model_policy.py tests/test_llm_providers.py -q
+      - name: Focused v1.6.0 behavior passes
+        command: "./.venv/bin/python -m pytest tests/test_preflight.py tests/test_cli_doctor.py tests/test_cli_setup.py tests/test_cli_batch.py tests/test_cli_ingest.py tests/test_config.py tests/test_llm_providers.py tests/test_converter_integration.py tests/test_model_policy.py tests/test_packaging.py -q"
         expect: exit-0
-      - name: full test suite passes
-        command: ./.venv/bin/python -m pytest tests/ -q
+      - name: Full test suite passes
+        command: "./.venv/bin/python -m pytest tests/ -q"
+        expect: exit-0
+      - name: Plain wheel install extracts a real PPTX
+        command: "bash tests/validation/verify_v1_6_plain_install_pptx.sh"
         expect: exit-0
   - phase: D.6
     checks:
-      - name: strict lifecycle verifies
-        command: scripts/llm-dev verify-lifecycle frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml
+      - name: Provider-limited lifecycle remains explicitly incomplete without strict P3 evidence
+        command: "scripts/llm-dev verify-lifecycle frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml --mode provider-limited-fallback"
+        expect: exit-nonzero
+      - name: Full gate preflight passes
+        command: "scripts/llm-dev gate-preflight frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml --all"
         expect: exit-0
 
 regression_guards:
-  - name: Cache model key regression guard
-    command: ./.venv/bin/python -m pytest tests/test_analysis_cache.py -q
+  - name: Analysis cache model-key behavior remains auditable
+    command: "./.venv/bin/python -m pytest tests/test_analysis_cache.py tests/test_model_policy.py -q"
     owns_deliverable_id: folio-analysis-cache
-  - name: User config preservation regression guard
-    command: ./.venv/bin/python -m pytest tests/test_config.py tests/test_model_policy.py -q
+  - name: Existing profile routing and gateway tests remain green
+    command: "./.venv/bin/python -m pytest tests/test_config.py tests/test_llm_providers.py tests/test_llm_runtime.py -q"
     owns_deliverable_id: folio-multi-provider-llm-support
+  - name: v1.5.2 truncation behavior remains green
+    command: "./.venv/bin/python -m pytest tests/test_interaction_analysis.py tests/test_ingest_integration.py -q"
+    owns_deliverable_id: folio-interaction-analysis-truncation-v1-5-2
 
 lifecycle_receipt_inventory_path: docs/validation/folio-latest-model-policy-v1-6-0/review-board/folio-latest-model-policy-v1-6-0-lifecycle-receipts.yaml
+strict_p3_required_phases:
+  - B.1
+  - D.2
+  - D.5
+require_lifecycle_dispatch_bundles: false
 
 gate_prerequisites:
-  - id: G-test-1
+  - id: G-test-focused
     category: test
-    description: Focused model-policy tests pass.
+    description: Focused doctor, setup, preflight, provider, ingest, conversion, and packaging tests pass.
     verification:
-      command: ./.venv/bin/python -m pytest tests/test_config.py tests/test_model_policy.py tests/test_llm_providers.py -q
+      command: "./.venv/bin/python -m pytest tests/test_preflight.py tests/test_cli_doctor.py tests/test_cli_setup.py tests/test_cli_batch.py tests/test_cli_ingest.py tests/test_cli_tier2.py tests/test_config.py tests/test_llm_providers.py tests/test_llm_runtime.py tests/test_converter_integration.py tests/test_ingest_integration.py tests/test_text_extraction.py tests/test_normalize.py tests/test_model_policy.py tests/test_packaging.py -q"
       expect: exit-0
-  - id: G-test-2
+  - id: G-test-full
     category: test
-    description: Full test suite passes.
+    description: Full credential-free test suite passes.
     verification:
-      command: ./.venv/bin/python -m pytest tests/ -q
+      command: "./.venv/bin/python -m pytest tests/ -q"
       expect: exit-0
-  - id: G-scope-1
+  - id: G-test-wheel-pptx
+    category: test
+    description: A clean plain wheel install can extract text from a generated real PPTX.
+    verification:
+      command: "bash tests/validation/verify_v1_6_plain_install_pptx.sh"
+      expect: exit-0
+  - id: G-scope-paths
     category: scope
-    description: Validation artifacts are rooted in the deliverable validation directory.
+    description: Changed paths stay within the expanded v1.6.0 manifest scope.
     verification:
-      command: test -d docs/validation/folio-latest-model-policy-v1-6-0/review-board
+      command: "bash .llm-dev/framework/scripts/verify-changed-path-scope.sh --manifest frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml --base origin/main"
       expect: exit-0
-  - id: G-scope-2
+  - id: G-scope-secrets
     category: scope
-    description: No worker writes to framework internals or unapproved session logs during lifecycle execution.
+    description: Temporary credential files are absent from the repository at gate time.
     verification:
-      command: git diff --name-only main..HEAD | rg '^(.llm-dev/framework/|docs/logs/)' | rg -v '^docs/logs/2026-06-24_repo-cleanup-and-publish[.]md$'
-      expect: exit-nonzero
-  - id: G-cardinality-1
+      command: "test ! -e .folio.env && test ! -e tests/validation/.env"
+      expect: exit-0
+  - id: G-scope-artifacts
+    category: verdict-presence
+    description: Lifecycle review board and mandatory validation quartet are present.
+    verification:
+      command: "test -d docs/validation/folio-latest-model-policy-v1-6-0/review-board && test -f docs/validation/tier1_v1_6_0_model_policy_setup_preflight_report.md && test -f docs/validation/tier1_v1_6_0_model_policy_setup_preflight_session_log.md && test -f docs/validation/tier1_v1_6_0_model_policy_setup_preflight_chat_log.md && test -f docs/validation/tier1_v1_6_0_model_policy_setup_preflight_prompt.md"
+      expect: exit-0
+  - id: G-cardinality-preflight
     category: cardinality
-    description: Runtime model defaults are centralized enough to avoid future scattered string replacement.
+    description: Shared preflight, no-call degradation, suggestions, gateway, JSON, and credential-cohort contracts are covered.
     verification:
-      command: rg -n 'claude-sonnet-4-20250514|claude-sonnet-4-6' folio/config.py folio/pipeline/analysis.py folio/pipeline/diagram_extraction.py folio/llm | wc -l
-      expect: lte:8
-  - id: G-cardinality-2
+      command: "./.venv/bin/python -m pytest tests/test_preflight.py tests/test_cli_doctor.py tests/test_cli_batch.py tests/test_config.py tests/test_llm_providers.py -q"
+      expect: exit-0
+  - id: G-cardinality-version
     category: cardinality
-    description: README documents both stable and latest/auto policy behavior.
+    description: Package and runtime versions are 1.6.0 and the base dependency carries the PPTX extra.
     verification:
-      command: rg -q 'model_policy|latest' README.md && rg -q 'stable' README.md
+      command: "./.venv/bin/python -c \"import pathlib, tomllib, folio; d=tomllib.loads(pathlib.Path('pyproject.toml').read_text()); assert d['project']['version']=='1.6.0'; assert folio.__version__=='1.6.0'; assert 'markitdown[pptx]>=0.1' in d['project']['dependencies']\""
       expect: exit-0
-  - id: G-verdict-1
+  - id: G-verdict-b3
     category: verdict-presence
-    description: Canonical B.3 verdict exists.
+    description: Canonical B.3 design verdict exists.
     verification:
-      command: test -f docs/validation/folio-latest-model-policy-v1-6-0/folio-latest-model-policy-v1-6-0_B.3_canonical_verdict.md
+      command: "test -f docs/validation/folio-latest-model-policy-v1-6-0/folio-latest-model-policy-v1-6-0_B.3_canonical_verdict.md"
       expect: exit-0
-  - id: G-verdict-2
+  - id: G-verdict-d3
     category: verdict-presence
-    description: Canonical D.3 verdict exists.
+    description: Canonical D.3 implementation verdict exists.
     verification:
-      command: test -f docs/validation/folio-latest-model-policy-v1-6-0/folio-latest-model-policy-v1-6-0_D.3_canonical_verdict.md
+      command: "test -f docs/validation/folio-latest-model-policy-v1-6-0/folio-latest-model-policy-v1-6-0_D.3_canonical_verdict.md"
       expect: exit-0
-  - id: G-verdict-3
+  - id: G-verdict-product
     category: verdict-presence
-    description: Product verdicts exist for B.1, B.2, and D.2 review phases.
+    description: Product verdicts exist for both design rounds and implementation review.
     verification:
-      command: ls docs/validation/folio-latest-model-policy-v1-6-0/review-board/folio-latest-model-policy-v1-6-0-{B.1,B.2,D.2}-*-product.md 2>/dev/null | wc -l
+      command: "ls docs/validation/folio-latest-model-policy-v1-6-0/review-board/folio-latest-model-policy-v1-6-0-{B.1,B.2,D.2}-codex-ux-product.md 2>/dev/null | wc -l"
       expect: eq:3
-  - id: G-verdict-4
+  - id: G-verdict-d5
     category: verdict-presence
-    description: D.5 verifier artifacts from all three non-author families exist.
+    description: Three independent D.5 verifier artifacts exist.
     verification:
-      command: ls docs/validation/folio-latest-model-policy-v1-6-0/review-board/folio-latest-model-policy-v1-6-0-D.5-*-verifier.md 2>/dev/null | wc -l
+      command: "ls docs/validation/folio-latest-model-policy-v1-6-0/review-board/folio-latest-model-policy-v1-6-0-D.5-*-verifier.md 2>/dev/null | wc -l"
       expect: eq:3
-  - id: G-blocker-1
+  - id: G-blocker-b3
     category: blocker-closure
-    description: No unresolved blocker marker remains in D.3 canonical verdict.
+    description: Canonical B.3 Preserved blockers section has no blocker rows.
     verification:
-      command: test -f docs/validation/folio-latest-model-policy-v1-6-0/folio-latest-model-policy-v1-6-0_D.3_canonical_verdict.md && ! rg -n 'UNRESOLVED|BLOCKER|REQUEST CHANGES' docs/validation/folio-latest-model-policy-v1-6-0/folio-latest-model-policy-v1-6-0_D.3_canonical_verdict.md
-      expect: exit-0
-  - id: G-branch-1
+      command: "awk '/^## Preserved blockers/{f=1;next} /^## /{f=0} f' docs/validation/folio-latest-model-policy-v1-6-0/folio-latest-model-policy-v1-6-0_B.3_canonical_verdict.md 2>/dev/null | grep -E '^- \\*\\*ID:\\*\\*'"
+      expect: exit-nonzero
+  - id: G-blocker-d3
+    category: blocker-closure
+    description: Canonical D.3 Preserved blockers section has no blocker rows.
+    verification:
+      command: "awk '/^## Preserved blockers/{f=1;next} /^## /{f=0} f' docs/validation/folio-latest-model-policy-v1-6-0/folio-latest-model-policy-v1-6-0_D.3_canonical_verdict.md 2>/dev/null | grep -E '^- \\*\\*ID:\\*\\*'"
+      expect: exit-nonzero
+  - id: G-branch-ahead
     category: branch
-    description: Deliverable branch is active.
+    description: Deliverable branch is ahead of origin/main before review and publication.
     verification:
-      command: git rev-parse --abbrev-ref HEAD | rg '^codex/folio-latest-model-policy-v1-6-0$'
-      expect: exit-0
+      command: "git rev-list --count origin/main..HEAD"
+      expect: gte:1
 
 tracker:
   path: docs/trackers/folio-latest-model-policy-v1-6-0.md
@@ -281,30 +399,103 @@ branch_map:
   default: codex/folio-latest-model-policy-v1-6-0
 
 references:
-  - path: https://platform.claude.com/docs/en/about-claude/models/overview
-    version: "2026-06-05"
-    relevance: Anthropic current model IDs and statement that Claude 4.6+ dateless IDs are pinned snapshots.
-  - path: https://platform.claude.com/docs/en/about-claude/model-deprecations
-    version: "2026-06-05"
-    relevance: Sonnet 4 dated model retirement timeline and active replacement candidates.
-  - path: https://ai.google.dev/gemini-api/docs/models
-    version: "2026-06-01"
-    relevance: Gemini stable/latest/preview/experimental model version semantics and hot-swap warning.
+  - path: https://platform.claude.com/docs/en/docs/about-claude/model-deprecations
+    version: "2026-07-15"
+    relevance: Anthropic retirement status and recommended replacements for dated Sonnet IDs.
+  - path: https://platform.claude.com/docs/en/api/models/list
+    version: "2026-07-15"
+    relevance: Anthropic bounded model-list semantics.
   - path: https://developers.openai.com/api/docs/models
-    version: "2026-06-05"
-    relevance: OpenAI current model catalog and recommended model classes.
-  - path: https://developers.openai.com/api/docs/deprecations
-    version: "2026-06-05"
-    relevance: OpenAI model/alias deprecation behavior for latest-style aliases.
+    version: "2026-07-15"
+    relevance: OpenAI current model catalog; explicit configured IDs remain advisory-only inputs.
+  - path: https://platform.openai.com/docs/api-reference/models/object?lang=curl
+    version: "2026-07-15"
+    relevance: OpenAI model lookup and listing API contract.
+  - path: https://ai.google.dev/api/models
+    version: "2026-07-15"
+    relevance: Google bounded model lookup and listing API contract.
+  - path: https://ai.google.dev/gemini-api/docs/models
+    version: "2026-07-09"
+    relevance: Gemini stable, preview, and latest alias semantics.
+  - path: https://github.com/microsoft/markitdown/blob/main/README.md
+    version: "2026-07-15"
+    relevance: Official declaration of the MarkItDown PPTX dependency extra.
   - path: docs/specs/v0.4.0_multi_provider_llm_support_spec.md
     version: "2026-03-07"
-    relevance: Historical multi-provider profile/routing contract this slice extends.
-  - path: docs/logs/2026-06-04_v1-5-0-release-publish.md
-    version: "2026-06-04"
-    relevance: Current release baseline and post-release follow-up that identified the model-default risk.
+    relevance: Historical profile, routing, and fallback contract extended by this release.
+  - path: https://github.com/ohjonathan/folio.love/issues/82
+    version: "2026-07-15"
+    relevance: User-facing setup, PPTX, model, and enterprise-gateway acceptance criteria.
 
 sibling_deliverable_ids: []
 review_rounds: []
 self_review_caveats: []
 consolidation_mode: external
 reviewer_family_substitutes: []
+
+fallback_evidence_mode: provider_limited_fallback
+harness_blocked_families:
+  - family: claude-sonnet
+    provider: anthropic
+    affected_phases: [B.1, B.2, D.2]
+    affected_role: peer
+    blockage_category: provider_policy
+    blockage_evidence_path: docs/validation/folio-latest-model-policy-v1-6-0/external_provider_blockage.md
+    blockage_evidence_sha256: 8d33fbec580851b3dd70e837bda716cae3f8bf03c0b465e8a24247db9217ae0b
+    first_observed: "2026-07-15T17:10:00-07:00"
+    retry_policy: One retry after explicit user approval; tenant policy denied third-party repository transmission and prohibited workarounds.
+    fallback_route: Isolated Codex/GPT peer review, warning-only, followed by maintainer PR review.
+    re_adjudication_owner: Jonathan Oh
+  - family: gemini
+    provider: google
+    affected_phases: [B.1, B.2, D.2, D.5]
+    blockage_category: provider_policy
+    blockage_evidence_path: docs/validation/folio-latest-model-policy-v1-6-0/external_provider_blockage.md
+    blockage_evidence_sha256: 8d33fbec580851b3dd70e837bda716cae3f8bf03c0b465e8a24247db9217ae0b
+    first_observed: "2026-07-15T17:10:00-07:00"
+    retry_policy: Tenant policy applied to all third-party model clients; no indirect retry was permitted.
+    fallback_route: Isolated Codex/GPT adversarial and verifier sessions, warning-only, followed by maintainer PR review.
+    re_adjudication_owner: Jonathan Oh
+  - family: glm
+    provider: zhipu
+    affected_phases: [D.5]
+    affected_role: verifier
+    blockage_category: provider_policy
+    blockage_evidence_path: docs/validation/folio-latest-model-policy-v1-6-0/external_provider_blockage.md
+    blockage_evidence_sha256: 8d33fbec580851b3dd70e837bda716cae3f8bf03c0b465e8a24247db9217ae0b
+    first_observed: "2026-07-15T17:10:00-07:00"
+    retry_policy: Tenant policy applied to all third-party model clients; no indirect retry was permitted.
+    fallback_route: Isolated Codex/GPT verifier session, warning-only, followed by maintainer PR review.
+    re_adjudication_owner: Jonathan Oh
+
+provider_limited_review_exception:
+  scope: >-
+    B.1, B.2, D.2, and D.5 external-provider diversity for the v1.6.0
+    issue-82 lifecycle; same-provider sessions may review and verify the work,
+    but the draft PR remains subject to Jonathan Oh's human review.
+  strict_p3_roles_unsatisfied:
+    - peer
+    - adversarial
+    - verifier
+  fallback_roles_used:
+    - proposal-reviewer
+    - spec-author
+    - peer
+    - alignment
+    - adversarial
+    - product
+    - implementation-author
+    - verifier
+  evidence_type: framework_fallback_evidence
+  strict_p3_certified: false
+  authorization_ref: >-
+    Codex task user annotation on 2026-07-15: "Yes, please go" in direct
+    response to "Do you authorize the provider-limited-review-exception for
+    this PR?" followed by "Stop asking and get this done. Go". Tenant-policy
+    blockage is hash-bound in docs/validation/folio-latest-model-policy-v1-6-0/external_provider_blockage.md.
+  caveat_text: >-
+    Strict P3 is not certified for this deliverable. Provider-limited fallback
+    evidence is warning-only, cannot be marketed as strict lifecycle closure,
+    and does not replace maintainer review of the draft PR.
+
+re_adjudication_queue: []
