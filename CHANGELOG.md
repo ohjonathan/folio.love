@@ -29,11 +29,37 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
   text extraction is available without a separate optional install.
 - Setup defaults use the dated model policy: Anthropic `claude-sonnet-4-6`,
   OpenAI `gpt-5.6-terra`, and Google `gemini-3.5-flash`. Explicit configured
-  model IDs are never changed automatically.
+  model IDs are never changed automatically. The policy distinguishes retired
+  models from deprecated models approaching retirement, filters both from
+  provider suggestions, and keeps all replacement guidance advisory.
 - CLI conversion, batch, and transcript ingest perform one shared preflight
   before output. Optional LLM unavailability suppresses downstream provider
   calls and saves visibly flagged degraded output; strict mode creates no
   output.
+
+### Fixed
+
+- Batch conversion isolates missing, dangling, non-file, stat-failed, and
+  unsupported glob matches before its one shared preflight, so a bad entry no
+  longer aborts healthy files in the same batch.
+- Anthropic model suggestions exclude every known retired or deprecated ID.
+  The dated lifecycle table now also covers retired Opus 4 and deprecated
+  Opus 4.1, while preserving configured IDs and official replacement guidance.
+
+### Breaking
+
+- A non-empty profile `base_url_env` is now required-if-present. If the named
+  gateway variable is missing or invalid, Folio disables that LLM route and
+  never silently sends its credential to the provider public endpoint.
+
+### Migration
+
+- The v1.5 example configuration showed `base_url_env` uncommented while
+  describing its URL as optional. For a copied config, set the named variable
+  in the same process or env-file credential cohort to keep gateway routing, or
+  remove/comment `base_url_env` to intentionally select the public endpoint.
+  `folio doctor` reports the exact variable and both safe remedies; `llm_mode`
+  is authoritative for whether analysis will run.
 
 ### Security
 

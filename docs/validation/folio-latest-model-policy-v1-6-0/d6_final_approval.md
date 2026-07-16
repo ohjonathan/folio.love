@@ -92,3 +92,17 @@ The PR body may use `Closes #82`, which closes the issue only if a maintainer
 later merges the PR. This approval authorizes a **draft PR only**. It does not
 authorize merge, tag creation, GitHub release publication, PyPI publication, or
 fresh-PyPI verification. Those remain post-review release work.
+
+## Post-approval falsification addendum (2026-07-16)
+
+The original approval was not the final word: Claude's external review on
+draft PR #88 found a batch-wide preflight defect, a retired-model suggestion
+defect, incomplete Anthropic lifecycle coverage, and a real v1.5 gateway
+migration hazard. The applicable findings are now corrected with direct tests.
+The earlier “no code blocker” statement is retained as historical evidence of
+what the provider-limited board missed, not as a current claim.
+
+Local follow-up validation is green at 2373 passed, 5 skipped on Python 3.10,
+3.13, and 3.14, plus clean-wheel PPTX extraction. The aggregate gate passes
+20/20. Draft-PR-only and strict-P3 limitations remain unchanged; pushed-commit
+CI evidence is the remaining code-readiness handoff check.

@@ -30,7 +30,8 @@ For managed Macs where LibreOffice is blocked, see the
 If you use an enterprise gateway, keep the gateway URL in an environment
 variable such as `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, or
 `GEMINI_BASE_URL`, then reference that variable from the selected Folio LLM
-profile with `base_url_env`.
+profile with `base_url_env`. Run `folio doctor` before creating output to check
+the selected dependency, renderer, credential, gateway, and model route.
 
 ---
 
@@ -86,11 +87,21 @@ Use `--llm-profile` to select the gateway-backed profile explicitly:
 folio convert sample.pdf --llm-profile gateway_openai
 ```
 
-At the start of each conversion run, Folio runs a warning-only model preflight
-once per selected profile. The probe is bounded, uses the same runtime
-guardrails as normal model calls, and only emits warnings. If a model is
-blocked or unavailable, you will see a warning before the expensive analysis
-stages begin, but the run will continue.
+`base_url_env` is required when present. If the named variable is missing or
+invalid, Folio disables that route without constructing a provider client and
+never falls back to the public endpoint. Remove/comment `base_url_env` only
+when public routing is intentional. This is especially important for configs
+copied from the v1.5 example, which showed an uncommented gateway field while
+describing the URL as optional.
+
+At the start of each `convert`, `batch`, or transcript `ingest` run, Folio runs
+one shared preflight for the selected route. Model lookup is bounded and uses
+the same runtime guardrails as normal model calls. By default, an unusable LLM
+route produces `llm_mode: skip`, suppresses later provider calls, and continues
+with flagged degraded output. Add `--require-llm` to fail before output instead.
+Use `folio doctor SOURCE --llm-profile NAME` to inspect the same decision
+directly; in its stable envelope, `ready` means the command may proceed under
+the requested strictness, while `llm_mode` says whether analysis will run.
 
 Related runtime notes for agents and operators:
 

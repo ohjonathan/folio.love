@@ -88,3 +88,13 @@ finish-reason/Pager shapes. D.4 corrected every finding, and the peer,
 alignment, and adversarial artifacts were re-run and changed from Request
 Changes to Approve. This note preserves the local review's limitation instead
 of retroactively claiming it found those defects.
+
+## Subsequent PR falsification correction note (2026-07-16)
+
+Claude's external review on draft PR #88 found another real cross-component
+defect that both D.1 and the provider-limited D.2/D.5 board missed: batch passed
+the entire glob result to a union-wide source check, allowing one invalid entry
+to abort healthy files. It also found a real retired-model suggestion bug and
+the v1.5 gateway-example migration hazard. The applicable paths are corrected
+and documented in `claude_falsification_followup.md`; this addendum preserves
+the limitation of the earlier local approval rather than rewriting history.

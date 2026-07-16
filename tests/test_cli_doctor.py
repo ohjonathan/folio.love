@@ -110,6 +110,26 @@ def test_doctor_human_output_has_status_words_and_no_source_workflows():
     assert "folio doctor SOURCE_OR_DIRECTORY" in result.output
 
 
+def test_doctor_optional_llm_failure_labels_policy_ready_as_degraded(tmp_path: Path):
+    source = tmp_path / "transcript.txt"
+    source.write_text("non-empty")
+    report = _report(
+        "skip",
+        ready=True,
+        failing_id="llm.gateway",
+        failing_code="gateway_missing",
+    )
+
+    with patch("folio.preflight.run_preflight", return_value=report):
+        result = CliRunner().invoke(cli, ["doctor", str(source)])
+
+    assert result.exit_code == 0
+    assert (
+        "Ready under current policy: yes | LLM mode: skip (degraded)"
+        in result.output
+    )
+
+
 def test_doctor_directory_pattern_is_discovered_once(tmp_path: Path):
     (tmp_path / "a.txt").write_text("a")
     (tmp_path / "b.txt").write_text("b")

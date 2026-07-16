@@ -148,6 +148,11 @@ stable `1.0` envelope containing `ready`, `llm_mode`, and sanitized check and
 remediation records. With no source, doctor reports installation-wide
 capabilities; pass a source for the exact workflow decision.
 
+`ready` means the command can proceed safely under the requested policy; it
+does not by itself mean LLM analysis will run. Check `llm_mode`: `run` enables
+analysis, `skip` continues with explicitly flagged degraded output, and `fail`
+blocks the command. Add `--require-llm` when `skip` is not acceptable.
+
 ### `folio setup llm`
 
 Create or update one LLM profile without putting a secret in shell history.
@@ -595,8 +600,11 @@ conversion:
 
 With no `folio.yaml`, Folio uses sensible defaults: output goes to `./library`,
 images render at 150 DPI, and analysis uses Anthropic
-`claude-sonnet-4-6` if `ANTHROPIC_API_KEY` is set. Interaction analysis uses an
-8192-token response budget by default. When a provider reports truncation,
+`claude-sonnet-4-6` if `ANTHROPIC_API_KEY` is set. This is the dated policy's
+active compatibility default and Anthropic's exact Sonnet 4 retirement
+replacement, not a promise to select the newest model generation. Folio never
+silently changes an explicit model ID. Interaction analysis uses an 8192-token
+response budget by default. When a provider reports truncation,
 Folio discards the response, retries that profile once with twice the configured
 `interaction_max_tokens` budget (up to 32768), then tries configured fallback
 profiles with their own provider budgets.
@@ -606,9 +614,9 @@ profiles with their own provider budgets.
 | `ANTHROPIC_API_KEY` | Anthropic credentials (included in base install) |
 | `OPENAI_API_KEY` | OpenAI credentials (requires `folio-love[llm]`) |
 | `GEMINI_API_KEY` | Google Gemini credentials (requires `folio-love[llm]`) |
-| `ANTHROPIC_BASE_URL` | Optional Anthropic-compatible gateway URL |
-| `OPENAI_BASE_URL` | Optional OpenAI-compatible gateway URL |
-| `GEMINI_BASE_URL` | Optional Gemini-compatible gateway URL |
+| `ANTHROPIC_BASE_URL` | Anthropic-compatible gateway URL when referenced by `base_url_env` |
+| `OPENAI_BASE_URL` | OpenAI-compatible gateway URL when referenced by `base_url_env` |
+| `GEMINI_BASE_URL` | Gemini-compatible gateway URL when referenced by `base_url_env` |
 
 ### Environment Files, Enterprise Gateways, and Preflight
 
@@ -624,6 +632,13 @@ When an explicitly configured gateway value is missing or invalid, Folio fails
 closed for that route and never sends the credential to the provider's public
 endpoint. Default mode skips applicable LLM work and flags degraded output;
 `--require-llm` exits 1 before creating output.
+
+**v1.6 upgrade note:** `base_url_env` is required when present. The v1.5 example
+configuration showed this field uncommented while describing the URL as
+optional. If you copied that example, either set the named gateway variable in
+the same process or env-file credential cohort, or remove/comment
+`base_url_env` to intentionally use the provider's public endpoint. Folio does
+not silently reinterpret a missing configured gateway as public routing.
 
 The CLI runs one bounded model lookup/listing per selected route profile before
 conversion, batch, or transcript ingest. It may suggest up to three available

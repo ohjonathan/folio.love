@@ -3,8 +3,8 @@
 import hashlib
 import json
 import logging
-import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -463,7 +463,16 @@ def _preflight_task_for_sources(sources: list[Path] | None) -> str:
 
 
 def _render_preflight_text(report, *, no_source: bool) -> None:
-    click.echo(f"Ready: {'yes' if report.ready else 'no'} | LLM mode: {report.llm_mode}")
+    degraded = (
+        " (degraded)"
+        if report.llm_mode == "skip" and not _llm_not_applicable(report)
+        else ""
+    )
+    click.echo(
+        "Ready under current policy: "
+        f"{'yes' if report.ready else 'no'} | "
+        f"LLM mode: {report.llm_mode}{degraded}"
+    )
     workflow_labels = {
         "config.structure": "all workflows",
         "source.selection": "source-specific readiness",
@@ -1024,17 +1033,47 @@ def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement:
         click.echo(f"No files matching '{pattern}' in {directory}")
         return
 
-    # P0: Content-hash deduplication — skip duplicates and empty files
+    # Partition invalid glob entries before deduplication and the shared
+    # preflight. A broad pattern must not let one unrelated or broken entry
+    # abort conversion of otherwise healthy files.
+    supported_suffixes = PPTX_EXTENSIONS | DOCUMENT_EXTENSIONS | {".pdf"}
+    convertible_files: list[tuple[Path, int]] = []
+    non_convertible_skipped = 0
+    for f in files:
+        try:
+            file_stat = f.stat()
+        except FileNotFoundError:
+            click.echo(f"⚠ {f.name} (missing or dangling, skipped)")
+            non_convertible_skipped += 1
+            continue
+        except OSError as exc:
+            click.echo(f"⚠ {f.name} (stat error: {exc}, skipped)")
+            non_convertible_skipped += 1
+            continue
+        if not stat.S_ISREG(file_stat.st_mode):
+            click.echo(f"⚠ {f.name} (not a file, skipped)")
+            non_convertible_skipped += 1
+            continue
+        if f.suffix.lower() not in supported_suffixes:
+            suffix = f.suffix or "<none>"
+            click.echo(f"⚠ {f.name} (unsupported format '{suffix}', skipped)")
+            non_convertible_skipped += 1
+            continue
+        convertible_files.append((f, file_stat.st_size))
+
+    # P0: Content-hash deduplication — skip duplicates and empty files.
+    # A content-read failure remains per-file non-fatal after the entry has
+    # passed the stat/type/suffix checks above.
     seen_hashes: dict[str, Path] = {}  # hash -> first file
     files_to_process: list[Path] = []
     duplicates_skipped = 0
     empty_files_skipped = 0
-    for f in files:
+    for f, file_size in convertible_files:
+        if file_size == 0:
+            click.echo(f"⚠ {f.name} (empty, skipped)")
+            empty_files_skipped += 1
+            continue
         try:
-            if os.path.getsize(f) == 0:
-                click.echo(f"⚠ {f.name} (empty, skipped)")
-                empty_files_skipped += 1
-                continue
             h = _content_hash(f)
         except OSError as exc:
             click.echo(f"⚠ {f.name} (read error: {exc}, processing anyway)")
@@ -1188,6 +1227,7 @@ def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement:
         click.echo(f"PDF mitigation (not Tier 1): {pdf_ok} succeeded, {pdf_fail} failed")
     if not pptx_outcomes and not pdf_outcomes:
         click.echo("No files processed.")
+    click.echo(f"Non-convertible entries skipped: {non_convertible_skipped}")
     click.echo(f"Duplicates skipped: {duplicates_skipped}")
     click.echo(f"Empty files skipped: {empty_files_skipped}")
 

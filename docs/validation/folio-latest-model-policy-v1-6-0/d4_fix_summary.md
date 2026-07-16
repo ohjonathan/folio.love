@@ -54,3 +54,15 @@ The fixes close code findings only. They do not repair the tenant-policy gap in
 review-family diversity. All D.2/D.5 substitutes remain warning-only,
 `canonical_p3_evidence` remains false, and maintainer draft-PR review remains
 required.
+
+## Post-D.6 external falsification follow-up (2026-07-16)
+
+Claude's PR #88 review identified three additional areas. Batch invalid-entry
+isolation was accepted and fixed. Retired/deprecated suggestion filtering and
+missing exact Opus lifecycle records were accepted and fixed; the requested
+Sonnet 5 retirement mapping was rejected because Anthropic's exact table maps
+Sonnet 4 to 4.6. The v1.5 gateway-example migration hazard was accepted and
+fixed through deterministic remediation, docs, and copied-config tests; fatal
+default gateway behavior was rejected because it contradicts the frozen
+graceful-degradation contract. See `claude_falsification_followup.md` for the
+full evidence and direct regression mapping.

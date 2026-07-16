@@ -50,6 +50,13 @@ passes; strict P3 remains deliberately uncertified.
   tool, then permit isolated dependency resolution when sandbox DNS blocked it.
 - The desktop platform could not export the raw conversation, so the required
   chat-log artifact uses the documented decision-summary exception.
+- The provider-limited internal board missed a simple mixed-input interaction:
+  one invalid batch glob entry could abort healthy files. External PR
+  falsification materially improved the result even after every internal gate
+  was green.
+- Lifecycle policy needs two independent axes: semantic pinning/dynamic-alias
+  behavior and provider deprecation/retirement state. Treating “stable ID
+  shape” as “active lifecycle” allowed a retired model to rank first.
 
 ## Quantitative record
 
@@ -59,6 +66,9 @@ passes; strict P3 remains deliberately uncertified.
 - Clean-wheel real-PPTX extraction: PASS.
 - D.2 findings corrected: 7 canonical finding groups.
 - Live provider credentials/content requests: 0.
+
+Post-PR-falsification local result: 2373 passed, 5 skipped on all three Python
+versions, plus a clean-wheel real-PPTX PASS.
 
 ## Follow-ups
 

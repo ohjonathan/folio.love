@@ -65,6 +65,7 @@ REASON_CODES = frozenset(
         "model_unavailable",
         "model_lookup_inconclusive",
         "fallback_disabled",
+        "model_deprecated",
         "model_retired",
         "dynamic_alias",
     }
@@ -557,12 +558,25 @@ def _primary_checks(
         return credential, gateway, model
     if probe.domain == "gateway":
         credential = _check("llm.credentials", "pass", "ok", "The selected profile API credential is available.")
+        code = probe.reason or "gateway_invalid"
+        env_name = probe.profile.base_url_env or "<configured gateway variable>"
+        gateway_problem = "missing" if code == "gateway_missing" else "invalid"
         gateway = _check(
             "llm.gateway",
             severity,
-            probe.reason or "gateway_invalid",
-            "The explicitly configured gateway is missing or invalid; no public endpoint fallback is allowed.",
-            remediations=_remediation("configure_gateway", "Configure a valid gateway URL in the same credential cohort."),
+            code,
+            (
+                f"Gateway variable {env_name!r}, referenced by base_url_env, is "
+                f"{gateway_problem}; no public endpoint fallback is allowed."
+            ),
+            remediations=_remediation(
+                "configure_gateway",
+                (
+                    f"Set {env_name!r} to a valid gateway URL in the same "
+                    "credential cohort, or remove base_url_env from the profile "
+                    "to intentionally use the provider public endpoint."
+                ),
+            ),
         )
         model = _skip("llm.model", "Model readiness was not checked because gateway readiness failed.")
         return credential, gateway, model
@@ -614,15 +628,27 @@ def _policy_check(probes: Iterable[_ProfileProbe]) -> PreflightCheck:
         warnings.extend(model_policy_warnings(probe.profile.provider, probe.profile.model))
     if warnings:
         suggestions = tuple(
-            warning.suggested_model
-            for warning in warnings
-            if warning.suggested_model is not None
+            dict.fromkeys(
+                warning.suggested_model
+                for warning in warnings
+                if warning.suggested_model is not None
+            )
+        )[:3]
+        retired = any(warning.code == "model_retired" for warning in warnings)
+        code = "model_retired" if retired else "model_deprecated"
+        message = (
+            "A configured model is retired; no model ID was changed automatically."
+            if retired
+            else (
+                "A configured model is deprecated; no model ID was changed "
+                "automatically."
+            )
         )
         return _check(
             "model.policy",
             "warn",
-            "model_retired",
-            "A configured model is retired; no model ID was changed automatically.",
+            code,
+            message,
             remediations=_remediation("review_model_policy", "Review the dated model-policy suggestion before editing configuration."),
             suggestions=suggestions,
         )

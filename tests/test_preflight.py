@@ -362,8 +362,69 @@ def test_invalid_explicit_gateway_fails_closed(tmp_path: Path):
         credential_resolver=invalid,
     )
     assert report.llm_mode == "skip"
-    assert _by_id(report, "llm.gateway").code == "gateway_invalid"
+    check = _by_id(report, "llm.gateway")
+    assert check.code == "gateway_invalid"
+    assert "PRIMARY_BASE_URL" in check.message
+    assert "base_url_env" in check.message
+    assert "same credential cohort" in check.remediations[0].message
+    assert "remove base_url_env" in check.remediations[0].message
+    assert "public endpoint" in check.remediations[0].message
     assert provider.created == []
+
+
+@pytest.mark.parametrize(
+    ("strict", "mode", "ready", "status"),
+    [
+        (False, "skip", True, "warn"),
+        (True, "fail", False, "fail"),
+    ],
+)
+def test_v1_5_copied_gateway_config_requires_value_when_present(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    strict: bool,
+    mode: str,
+    ready: bool,
+    status: str,
+):
+    config_path = tmp_path / "folio.yaml"
+    config_path.write_text(
+        """llm:
+  profiles:
+    default_anthropic:
+      provider: anthropic
+      model: claude-sonnet-4-6
+      api_key_env: PRIMARY_KEY
+      base_url_env: PRIMARY_BASE_URL
+  routing:
+    default:
+      primary: default_anthropic
+"""
+    )
+    monkeypatch.setenv("PRIMARY_KEY", "fixed-test-sentinel")
+    monkeypatch.delenv("PRIMARY_BASE_URL", raising=False)
+    provider_resolutions: list[str] = []
+
+    def unexpected_provider(name: str):
+        provider_resolutions.append(name)
+        raise AssertionError("provider construction must not follow gateway rejection")
+
+    report = run_preflight(
+        [_write_source(tmp_path, ".txt")],
+        FolioConfig.load(config_path),
+        require_llm=strict,
+        renderer=True,
+        capabilities=ALL_CAPABILITIES,
+        provider_resolver=unexpected_provider,
+    )
+
+    assert (report.llm_mode, report.ready) == (mode, ready)
+    check = _by_id(report, "llm.gateway")
+    assert (check.status, check.code) == (status, "gateway_missing")
+    assert "PRIMARY_BASE_URL" in check.message
+    assert "remove base_url_env" in check.remediations[0].message
+    assert provider_resolutions == []
+    assert report.prepared_route is None
 
 
 def test_unavailable_fallback_is_removed_without_blocking_primary(tmp_path: Path):
@@ -412,6 +473,21 @@ def test_dynamic_alias_is_advisory_and_never_substituted(tmp_path: Path):
     assert report.prepared_route.primary.model == model
     assert report.prepared_route.primary.semantic_class == "dynamic_alias"
     assert _by_id(report, "model.policy").code == "dynamic_alias"
+
+
+def test_deprecated_model_warning_is_advisory_and_never_substituted(tmp_path: Path):
+    model = "claude-opus-4-1-20250805"
+    config = _config(model=model)
+    provider = FakeProvider("anthropic")
+    report = _run([_write_source(tmp_path, ".txt")], config, {"anthropic": provider})
+    assert report.llm_mode == "run"
+    assert report.prepared_route is not None
+    assert report.prepared_route.primary.model == model
+    assert report.prepared_route.primary.semantic_class == "explicit_unknown"
+    check = _by_id(report, "model.policy")
+    assert check.status == "warn"
+    assert check.code == "model_deprecated"
+    assert check.suggestions == ("claude-opus-4-8",)
 
 
 def test_validate_setup_model_uses_only_profile_provider_boundary():

@@ -138,21 +138,25 @@ Suggestions never alter the configured ID.
 
 CREATE `folio/llm/model_policy.py` as the single source for:
 
-- policy version `2026-07-15.1`;
+- policy version `2026-07-16.1`;
 - provider-specific setup defaults;
 - configured-model semantic class `stable`, `dynamic_alias`, or
   `explicit_unknown`;
-- known retirement warnings, including retired
-  `claude-sonnet-4-20250514` -> `claude-sonnet-4-6`;
+- dated lifecycle warnings, including retired
+  `claude-sonnet-4-20250514` -> `claude-sonnet-4-6`, retired
+  `claude-opus-4-20250514` -> `claude-opus-4-8`, and deprecated
+  `claude-opus-4-1-20250805` -> `claude-opus-4-8` ahead of its
+  2026-08-05 retirement;
 - deterministic advisory suggestion ranking.
 
 `folio/config.py`, `folio/pipeline/analysis.py`, and
 `folio/pipeline/diagram_extraction.py` use the centralized Anthropic default
 instead of duplicating the retired ID. Explicit configured IDs remain verbatim.
 Google IDs ending exactly in `-latest` are dynamic aliases only when the user
-configured them. Anthropic 4.6 dateless IDs are pinned releases, not aliases.
-For OpenAI, setup uses `gpt-5.6-terra`; the policy does not invent a generic
-latest convention.
+configured them. Anthropic 4.6 dateless IDs are pinned releases, not aliases;
+known retired or deprecated IDs are never classified as stable and are omitted
+from provider suggestions. For OpenAI, setup uses `gpt-5.6-terra`; the policy
+does not invent a generic latest convention.
 
 Existing cache identities continue to include provider and configured model.
 For `dynamic_alias`, conversion forces cross-run cache misses because the same
@@ -246,7 +250,7 @@ no-source doctor, transcript, DOCX, deck, mixed batch, skip, and fail reports.
 | `llm.gateway` | explicit routing is valid and fail-closed |
 | `llm.model` | primary configured model is available/inconclusive/unavailable |
 | `llm.fallbacks` | fallback profiles checked once and usable subset frozen |
-| `model.policy` | stable/dynamic/retirement policy notices |
+| `model.policy` | stable/dynamic/deprecated/retired lifecycle notices |
 
 Each serialized check record always contains exactly `id`, `status`, `code`,
 `message`, `remediations`, and `suggestions`; the last two are arrays and may be
@@ -264,6 +268,10 @@ decision is exactly `run`, `skip`, or `fail`:
   computing the report. After the report is frozen, `skip` and `fail` permit
   zero new client construction and zero analysis, entity, diagram, depth, or
   fallback calls.
+
+`ready` means the command can proceed under the requested strictness; it does
+not claim that LLM analysis is available. `llm_mode` is authoritative for
+whether the command will run, skip, or fail the LLM stage.
 
 A six-file batch invokes the service once. Each unique selected route profile
 is probed at most once; retries reuse the same report and prepared route.
@@ -290,7 +298,7 @@ Stable command reason codes are: `ok`, `not_applicable`, `config_invalid`,
 `source_missing`, `source_unsupported`, `source_empty`, `dependency_missing`,
 `renderer_missing`, `sdk_missing`, `credential_missing`, `gateway_missing`,
 `gateway_invalid`, `model_unavailable`, `model_lookup_inconclusive`,
-`fallback_disabled`, `model_retired`, and `dynamic_alias`.
+`fallback_disabled`, `model_deprecated`, `model_retired`, and `dynamic_alias`.
 
 ### 4.5 CLI orchestration and doctor
 
@@ -305,12 +313,14 @@ the envelope to stdout. Exit status is 0 when `ready` is true and 1 otherwise.
 
 `convert`, `batch`, and transcript `ingest` run preflight before constructing
 the output pipeline and pass the same report through. Optional LLM skip is
-printed once per command. Batch performs discovery, empty-file filtering, and
-content-hash de-duplication first, then one preflight. Its PowerPoint retry uses
-the identical report. DOCX and `.eml` remain LLM-not-applicable; strict mode
-does not invent an LLM stage. This automatic-preflight guarantee is a CLI
-contract for these named commands. Existing direct Python API calls retain
-their historical behavior unless the caller explicitly supplies a report.
+printed once per command. Batch performs discovery; per-entry filtering for
+missing, dangling, non-file, stat-failed, and unsupported matches; empty-file
+filtering; and content-hash de-duplication first, then one preflight over the
+survivors. Its PowerPoint retry uses the identical report. DOCX and `.eml`
+remain LLM-not-applicable; strict mode does not invent an LLM stage. This
+automatic-preflight guarantee is a CLI contract for these named commands.
+Existing direct Python API calls retain their historical behavior unless the
+caller explicitly supplies a report.
 
 Human output always includes the words `PASS`, `WARN`, `FAIL`, or `SKIP`;
 color and glyphs may supplement but never replace the status word. The exact
@@ -545,6 +555,15 @@ rejects a process API key paired only with an env-file gateway; this is a
 security correction. Existing example `base_url_env` entries become comments
 so copying the example does not accidentally require a gateway.
 
+The v1.5 example shipped those `base_url_env` fields uncommented while calling
+the gateway URL optional. For an upgraded copied config, a non-empty
+`base_url_env` is required-if-present: set the named URL in the same credential
+cohort to retain gateway routing, or remove/comment the field to intentionally
+use the provider public endpoint. Default mode then follows the frozen
+graceful-degradation rule (`skip`, ready true); `--require-llm` makes the same
+route failure fatal. Neither mode may construct a provider client or fall back
+publicly after gateway rejection.
+
 Provider preflight's internal return type changes from strings to structured
 results; it is not a documented public API. Existing direct library callers
 without a command report retain historical process-environment execution. The
@@ -731,6 +750,7 @@ EXECUTED OUTPUT + audit metadata
 | §4.4 reason code | `model_unavailable` | `PreflightCheck.code`; `test_reason_code_contract` | schema-field + test |
 | §4.4 reason code | `model_lookup_inconclusive` | `PreflightCheck.code`; `test_reason_code_contract` | schema-field + test |
 | §4.4 reason code | `fallback_disabled` | `PreflightCheck.code`; `test_reason_code_contract` | schema-field + test |
+| §4.4 reason code | `model_deprecated` | `PreflightCheck.code`; `test_reason_code_contract` | schema-field + test |
 | §4.4 reason code | `model_retired` | `PreflightCheck.code`; `test_reason_code_contract` | schema-field + test |
 | §4.4 reason code | `dynamic_alias` | `PreflightCheck.code`; `test_reason_code_contract` | schema-field + test |
 | §3.1 source row | `.pptx` | `test_source_dependency_matrix` | test |

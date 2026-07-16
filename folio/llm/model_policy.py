@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import Iterable, Literal, Mapping
 
 
-MODEL_POLICY_VERSION = "2026-07-15.1"
+MODEL_POLICY_VERSION = "2026-07-16.1"
 
 DEFAULT_MODELS: Mapping[str, str] = MappingProxyType(
     {
@@ -22,6 +22,7 @@ DEFAULT_MODELS: Mapping[str, str] = MappingProxyType(
 )
 
 ModelSemanticClass = Literal["stable", "dynamic_alias", "explicit_unknown"]
+ModelLifecycleState = Literal["deprecated", "retired"]
 
 
 @dataclass(frozen=True)
@@ -33,9 +34,32 @@ class ModelPolicyWarning:
     suggested_model: str | None = None
 
 
-_RETIREMENTS: Mapping[tuple[str, str], str] = MappingProxyType(
+@dataclass(frozen=True)
+class _ModelLifecycle:
+    """Dated lifecycle metadata for an exact provider model ID."""
+
+    state: ModelLifecycleState
+    replacement: str
+    retirement_date: str
+
+
+_MODEL_LIFECYCLES: Mapping[tuple[str, str], _ModelLifecycle] = MappingProxyType(
     {
-        ("anthropic", "claude-sonnet-4-20250514"): "claude-sonnet-4-6",
+        ("anthropic", "claude-sonnet-4-20250514"): _ModelLifecycle(
+            state="retired",
+            replacement="claude-sonnet-4-6",
+            retirement_date="2026-06-15",
+        ),
+        ("anthropic", "claude-opus-4-20250514"): _ModelLifecycle(
+            state="retired",
+            replacement="claude-opus-4-8",
+            retirement_date="2026-06-15",
+        ),
+        ("anthropic", "claude-opus-4-1-20250805"): _ModelLifecycle(
+            state="deprecated",
+            replacement="claude-opus-4-8",
+            retirement_date="2026-08-05",
+        ),
     }
 )
 
@@ -68,11 +92,11 @@ def classify_model(
 
     if provider not in DEFAULT_MODELS:
         return "explicit_unknown"
+    if (provider, model) in _MODEL_LIFECYCLES:
+        return "explicit_unknown"
     if explicitly_configured and provider == "google" and model.endswith("-latest"):
         return "dynamic_alias"
     if model == DEFAULT_MODELS[provider]:
-        return "stable"
-    if (provider, model) in _RETIREMENTS:
         return "stable"
     if provider == "anthropic" and model.startswith("claude-") and model.endswith("-4-6"):
         return "stable"
@@ -87,17 +111,25 @@ def model_policy_warnings(
 ) -> tuple[ModelPolicyWarning, ...]:
     """Return safe advisory warnings for an exact configured model ID."""
 
-    replacement = _RETIREMENTS.get((provider, model))
-    if replacement is None:
+    lifecycle = _MODEL_LIFECYCLES.get((provider, model))
+    if lifecycle is None:
         return ()
+    if lifecycle.state == "retired":
+        message = (
+            "The configured model is retired; review the suggested pinned "
+            "replacement before changing configuration."
+        )
+    else:
+        message = (
+            "The configured model is deprecated and is scheduled to retire on "
+            f"{lifecycle.retirement_date}; review the suggested pinned replacement "
+            "before changing configuration."
+        )
     return (
         ModelPolicyWarning(
-            code="model_retired",
-            message=(
-                "The configured model is retired; review the suggested pinned "
-                "replacement before changing configuration."
-            ),
-            suggested_model=replacement,
+            code=f"model_{lifecycle.state}",
+            message=message,
+            suggested_model=lifecycle.replacement,
         ),
     )
 
@@ -123,9 +155,13 @@ def rank_model_suggestions(
     candidates = {
         candidate
         for candidate in available_ids
-        if isinstance(candidate, str) and candidate and candidate != configured_model
+        if isinstance(candidate, str)
+        and candidate
+        and candidate != configured_model
+        and (provider, candidate) not in _MODEL_LIFECYCLES
     }
-    replacement = _RETIREMENTS.get((provider, configured_model))
+    lifecycle = _MODEL_LIFECYCLES.get((provider, configured_model))
+    replacement = lifecycle.replacement if lifecycle is not None else None
     default = DEFAULT_MODELS.get(provider)
 
     def common_prefix_length(left: str, right: str) -> int:

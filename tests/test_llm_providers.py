@@ -1150,6 +1150,26 @@ class TestAnthropicPreflight:
         lookup_client.models.list.assert_not_called()
         mock_client.messages.create.assert_not_called()
 
+    def test_preflight_retrieve_success_preserves_deprecation_warning(self):
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        lookup_client = MagicMock()
+        mock_client.with_options.return_value = lookup_client
+
+        result = provider.preflight(
+            mock_client,
+            "claude-opus-4-1-20250805",
+        )
+
+        assert result.outcome == "available"
+        assert result.policy_warnings[0].code == "model_deprecated"
+        assert result.policy_warnings[0].suggested_model == "claude-opus-4-8"
+        lookup_client.models.retrieve.assert_called_once_with(
+            "claude-opus-4-1-20250805"
+        )
+        lookup_client.models.list.assert_not_called()
+        mock_client.messages.create.assert_not_called()
+
     def test_preflight_failed_retrieve_lists_once_and_sanitizes(self):
         provider = AnthropicAnalysisProvider()
         mock_client = MagicMock()
@@ -1174,6 +1194,32 @@ class TestAnthropicPreflight:
         assert "secret body" not in repr(result)
         lookup_client.models.list.assert_called_once_with(limit=20)
         mock_client.messages.create.assert_not_called()
+
+    def test_preflight_suggestions_exclude_retired_and_deprecated_models(self):
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        lookup_client = MagicMock()
+        retrieve_error = RuntimeError("not found")
+        retrieve_error.status_code = 404
+        lookup_client.models.retrieve.side_effect = retrieve_error
+        lookup_client.models.list.return_value = SimpleNamespace(
+            data=[
+                SimpleNamespace(id="claude-sonnet-4-20250514"),
+                SimpleNamespace(id="claude-opus-4-20250514"),
+                SimpleNamespace(id="claude-opus-4-1-20250805"),
+                SimpleNamespace(id="claude-sonnet-4-6"),
+                SimpleNamespace(id="claude-opus-4-8"),
+            ]
+        )
+        mock_client.with_options.return_value = lookup_client
+
+        result = provider.preflight(mock_client, "claude-enterprise-missing")
+
+        assert result.outcome == "unavailable"
+        assert result.suggestions == ("claude-sonnet-4-6", "claude-opus-4-8")
+        assert "claude-sonnet-4-20250514" not in result.suggestions
+        assert "claude-opus-4-20250514" not in result.suggestions
+        assert "claude-opus-4-1-20250805" not in result.suggestions
 
     def test_preflight_without_timeout_scoping_is_inconclusive(self):
         provider = AnthropicAnalysisProvider()

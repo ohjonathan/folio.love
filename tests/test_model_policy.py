@@ -13,7 +13,7 @@ from folio.llm.model_policy import (
 
 
 def test_policy_version_and_provider_defaults_are_pinned():
-    assert MODEL_POLICY_VERSION == "2026-07-15.1"
+    assert MODEL_POLICY_VERSION == "2026-07-16.1"
     assert dict(DEFAULT_MODELS) == {
         "anthropic": "claude-sonnet-4-6",
         "openai": "gpt-5.6-terra",
@@ -59,14 +59,40 @@ def test_explicit_unknown_is_preserved_as_unknown():
     assert configured == "gpt-private-enterprise-snapshot"
 
 
-def test_retirement_warning_is_advisory_and_exact():
-    configured = "claude-sonnet-4-20250514"
+@pytest.mark.parametrize(
+    ("configured", "code", "replacement"),
+    [
+        (
+            "claude-sonnet-4-20250514",
+            "model_retired",
+            "claude-sonnet-4-6",
+        ),
+        ("claude-opus-4-20250514", "model_retired", "claude-opus-4-8"),
+        (
+            "claude-opus-4-1-20250805",
+            "model_deprecated",
+            "claude-opus-4-8",
+        ),
+    ],
+)
+def test_lifecycle_warning_is_advisory_and_exact(configured, code, replacement):
     warnings = model_policy_warnings("anthropic", configured)
-    assert configured == "claude-sonnet-4-20250514"
     assert len(warnings) == 1
-    assert warnings[0].code == "model_retired"
-    assert warnings[0].suggested_model == "claude-sonnet-4-6"
-    assert "20250514" not in warnings[0].message
+    assert warnings[0].code == code
+    assert warnings[0].suggested_model == replacement
+    assert configured not in warnings[0].message
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-sonnet-4-20250514",
+        "claude-opus-4-20250514",
+        "claude-opus-4-1-20250805",
+    ],
+)
+def test_lifecycle_models_are_not_classified_as_stable(model):
+    assert classify_model("anthropic", model) == "explicit_unknown"
 
 
 def test_suggestions_are_deterministic_unique_and_capped_at_three():
@@ -98,6 +124,21 @@ def test_suggestions_never_include_configured_id_or_exceed_hard_cap():
     )
     assert "gemini-custom" not in suggestions
     assert len(suggestions) == 3
+
+
+def test_suggestions_exclude_all_known_lifecycle_ids():
+    lifecycle_ids = {
+        "claude-sonnet-4-20250514",
+        "claude-opus-4-20250514",
+        "claude-opus-4-1-20250805",
+    }
+    suggestions = rank_model_suggestions(
+        "anthropic",
+        "claude-missing",
+        [*lifecycle_ids, "claude-sonnet-4-6", "claude-opus-4-8"],
+    )
+    assert lifecycle_ids.isdisjoint(suggestions)
+    assert suggestions == ("claude-sonnet-4-6", "claude-opus-4-8")
 
 
 def test_negative_suggestion_limit_is_rejected():

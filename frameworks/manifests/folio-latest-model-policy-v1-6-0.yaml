@@ -33,12 +33,17 @@ scope:
     - README.md
     - folio.example.yaml
     - pyproject.toml
+    - docs/guides/agentic_setup.md
     - docs/trackers/folio-latest-model-policy-v1-6-0.md
     - docs/validation/folio-latest-model-policy-v1-6-0/
     - docs/validation/tier1_v1_6_0_model_policy_setup_preflight_report.md
     - docs/validation/tier1_v1_6_0_model_policy_setup_preflight_session_log.md
     - docs/validation/tier1_v1_6_0_model_policy_setup_preflight_chat_log.md
     - docs/validation/tier1_v1_6_0_model_policy_setup_preflight_prompt.md
+    - docs/validation/tier1_v1_6_0_claude_falsification_followup_report.md
+    - docs/validation/tier1_v1_6_0_claude_falsification_followup_session_log.md
+    - docs/validation/tier1_v1_6_0_claude_falsification_followup_chat_log.md
+    - docs/validation/tier1_v1_6_0_claude_falsification_followup_prompt.md
     - folio/__init__.py
     - folio/cli.py
     - folio/config.py
