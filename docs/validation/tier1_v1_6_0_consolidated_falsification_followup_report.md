@@ -1,7 +1,7 @@
 ---
 id: tier1_v1_6_0_consolidated_falsification_followup_report
 type: atom
-status: active
+status: complete
 ontos_schema: 2.2
 curation_level: 0
 generated_by: codex
@@ -25,8 +25,8 @@ correction. The combined focused suite passes `423 passed, 2 skipped`.
 
 The corrected local tree passes the complete suite on Python 3.10, 3.13, and
 the local interpreter, plus clean-wheel, manifest, scope, and aggregate gates.
-The PR remains draft; GitHub CI on the pushed commit is the remaining handoff
-check.
+Both GitHub Actions runs for code-bearing commit `feb8704` also pass on Python
+3.10 and 3.13. The PR remains draft for maintainer review.
 
 ## Finding matrix
 
@@ -54,7 +54,7 @@ check.
 | Scope gate | `scripts/llm-dev gate-preflight ... --category scope` | PASS — 2/2 |
 | Aggregate gate | `scripts/llm-dev gate-preflight ... --all` | PASS — 22/22 |
 | Independent adversarial audits | Env repair, model/package, and final consolidated diff audits | PASS — no code blocker; randomized env round trips and thinking-first response shape included |
-| GitHub Actions | Pushed commit, Python 3.10 and 3.13 | Pending |
+| GitHub Actions | Commit `feb8704`; runs [`29559576734`](https://github.com/ohjonathan/folio.love/actions/runs/29559576734) and [`29559579300`](https://github.com/ohjonathan/folio.love/actions/runs/29559579300) | PASS — both Python 3.10 and 3.13 jobs green in both runs |
 
 ## Security result
 

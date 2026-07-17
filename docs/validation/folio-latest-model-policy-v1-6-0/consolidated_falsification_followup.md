@@ -4,7 +4,7 @@ deliverable_id: folio-latest-model-policy-v1-6-0
 phase: post-D.6
 role: external-falsification-followup
 family: claude
-status: local_validation_complete_ci_pending
+status: complete_for_draft_pr_review
 provider_limited_fallback: false
 canonical_p3_evidence: false
 ---
@@ -13,6 +13,7 @@ canonical_p3_evidence: false
 
 **Comment:** `issuecomment-4998300561`
 **Reviewed head:** `1735d71`
+**Corrected code head:** `feb87048302f45aafcf91a71f1220f0b2f659fc0`
 **Run date:** 2026-07-16
 
 ## Outcome
@@ -72,5 +73,8 @@ Primary sources: Anthropic's
 Focused implementation validation passed with `423 passed, 2 skipped`. The
 complete suite passed with `2438 passed, 5 skipped` on Python 3.10, Python 3.13,
 and the local interpreter. Clean-wheel PPTX/Anthropic checks, manifest 4/4,
-scope 2/2, and aggregate 22/22 passed. GitHub CI on the pushed commit is pending
-and will be recorded in the paired Tier-1 report.
+scope 2/2, and aggregate 22/22 passed. GitHub Actions runs
+[`29559576734`](https://github.com/ohjonathan/folio.love/actions/runs/29559576734)
+and
+[`29559579300`](https://github.com/ohjonathan/folio.love/actions/runs/29559579300)
+both passed on the corrected code head for Python 3.10 and 3.13.

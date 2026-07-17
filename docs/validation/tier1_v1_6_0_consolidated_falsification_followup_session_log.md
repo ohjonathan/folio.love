@@ -1,7 +1,7 @@
 ---
 id: tier1_v1_6_0_consolidated_falsification_followup_session_log
 type: atom
-status: active
+status: complete
 ontos_schema: 2.2
 curation_level: 0
 generated_by: codex
@@ -49,8 +49,13 @@ log records why a raw transcript file cannot be exported from Codex desktop.
 | 24 | `scripts/llm-dev verify frameworks/manifests/folio-latest-model-policy-v1-6-0.yaml` | 0 | Manifest conformance passed 4/4. |
 | 25 | Scope gate with pre-existing forbidden logs temporarily preserved outside the tree | 0 | Scope and secret checks passed 2/2; both user logs were restored unchanged. |
 | 26 | Aggregate gate with the same temporary log preservation | 0 | All 22 cardinality and gate-prerequisite checks passed. |
+| 27 | Manifest-scoped staging and `git commit -m "fix: close consolidated v1.6 review findings"` | 0 | Created code-bearing commit `feb87048302f45aafcf91a71f1220f0b2f659fc0`; the two pre-existing untracked session logs were not staged. |
+| 28 | `git push origin codex/folio-latest-model-policy-v1-6-0` and draft PR body refresh | 0 | Pushed `1735d71..feb8704`; PR #88 remained draft and its description was updated with the consolidated closure and validation totals. |
+| 29 | `gh run view 29559576734` and `gh run view 29559579300` | 0 | Both runs completed successfully at `feb8704`; Python 3.10 and 3.13 passed in each run. |
+| 30 | Final evidence closeout | 0 | Replaced pending markers in the closure record, report, tracker, and session log with the exact commit and CI run identifiers. |
 
-## Pending handoff checks
+## Handoff result
 
-Commit, push, PR-body refresh, and GitHub Actions results will be appended with
-exact identifiers before handoff.
+Implementation and evidence checks are complete for draft PR review. This run
+does not authorize merge, tag, release, issue closure, or review-thread
+resolution.
