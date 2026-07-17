@@ -33,6 +33,8 @@ from folio.llm.providers import (
     AnthropicAnalysisProvider,
     GoogleAnalysisProvider,
     OpenAIAnalysisProvider,
+    _anthropic_rejects_temperature,
+    _anthropic_visible_text,
     _format_preflight_error,
     _resolve_base_url,
     _uses_custom_openai_base_url,
@@ -171,6 +173,90 @@ class TestAnthropicProvider:
         call_kwargs = mock_client.messages.create.call_args.kwargs
         assert call_kwargs["system"] == "System guidance"
         assert call_kwargs["messages"][0]["content"][-1]["text"] == "User payload"
+
+    def test_analyze_ignores_thinking_and_joins_visible_text_blocks(self):
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        response = make_anthropic_response("unused")
+        response.content = [
+            SimpleNamespace(type="thinking", thinking="must not be exposed"),
+            SimpleNamespace(type="text", text='{"slide_type":'),
+            {"type": "text", "text": '"data"}'},
+            SimpleNamespace(type="redacted_thinking", data="redacted"),
+        ]
+        mock_client.messages.create.return_value = response
+
+        output = provider.analyze(
+            mock_client,
+            "claude-sonnet-5",
+            ProviderInput(prompt="Analyze", images=(), max_tokens=256),
+        )
+
+        assert output.raw_text == '{"slide_type":"data"}'
+        assert "must not be exposed" not in output.raw_text
+
+    def test_visible_text_extraction_without_text_blocks_is_empty(self):
+        content = [
+            SimpleNamespace(type="thinking", thinking="private"),
+            {"type": "refusal", "refusal": "no"},
+        ]
+
+        assert _anthropic_visible_text(content) == ""
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "claude-sonnet-5",
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-fable-5",
+            "claude-mythos-5",
+        ],
+    )
+    def test_current_models_omit_temperature(self, model):
+        """Current Anthropic models reject non-default sampling parameters."""
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        mock_client.messages.create.return_value = make_anthropic_response(
+            make_pass1_json()
+        )
+
+        inp = ProviderInput(prompt="Analyze", images=(), max_tokens=256, temperature=0.0)
+        provider.analyze(mock_client, model, inp)
+
+        assert "temperature" not in mock_client.messages.create.call_args.kwargs
+
+    def test_older_model_preserves_temperature(self):
+        """Older and private-compatible routes retain the existing request shape."""
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        mock_client.messages.create.return_value = make_anthropic_response(
+            make_pass1_json()
+        )
+
+        inp = ProviderInput(prompt="Analyze", images=(), max_tokens=256, temperature=0.25)
+        provider.analyze(mock_client, "claude-sonnet-4-6", inp)
+
+        assert mock_client.messages.create.call_args.kwargs["temperature"] == 0.25
+
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("claude-sonnet-5", True),
+            ("claude-fable-5", True),
+            ("claude-mythos-5", True),
+            ("claude-opus-4-8", True),
+            ("claude-opus-4-7", True),
+            ("claude-sonnet-4-6", False),
+            ("claude-sonnet-4-20250514", False),
+            ("claude-opus-4-7-20260701", False),
+            ("claude-private-5", False),
+            ("enterprise-claude-5", False),
+            ("claude-private-latest", False),
+        ],
+    )
+    def test_temperature_compatibility_classification(self, model, expected):
+        assert _anthropic_rejects_temperature(model) is expected
 
     def test_classify_error_rate_limit(self):
         provider = AnthropicAnalysisProvider()
@@ -1179,6 +1265,7 @@ class TestAnthropicPreflight:
         lookup_client.models.retrieve.side_effect = retrieve_error
         lookup_client.models.list.return_value = SimpleNamespace(
             data=[
+                SimpleNamespace(id="claude-sonnet-5"),
                 SimpleNamespace(id="claude-sonnet-4-6"),
                 SimpleNamespace(id="claude-opus-4-6"),
             ]
@@ -1189,8 +1276,12 @@ class TestAnthropicPreflight:
 
         assert result.outcome == "unavailable"
         assert result.call_count == 2
-        assert result.record_count == 2
-        assert result.suggestions[0] == "claude-sonnet-4-6"
+        assert result.record_count == 3
+        assert result.suggestions == (
+            "claude-sonnet-5",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+        )
         assert "secret body" not in repr(result)
         lookup_client.models.list.assert_called_once_with(limit=20)
         mock_client.messages.create.assert_not_called()
@@ -1207,6 +1298,7 @@ class TestAnthropicPreflight:
                 SimpleNamespace(id="claude-sonnet-4-20250514"),
                 SimpleNamespace(id="claude-opus-4-20250514"),
                 SimpleNamespace(id="claude-opus-4-1-20250805"),
+                SimpleNamespace(id="claude-sonnet-5"),
                 SimpleNamespace(id="claude-sonnet-4-6"),
                 SimpleNamespace(id="claude-opus-4-8"),
             ]
@@ -1216,7 +1308,11 @@ class TestAnthropicPreflight:
         result = provider.preflight(mock_client, "claude-enterprise-missing")
 
         assert result.outcome == "unavailable"
-        assert result.suggestions == ("claude-sonnet-4-6", "claude-opus-4-8")
+        assert result.suggestions == (
+            "claude-sonnet-5",
+            "claude-opus-4-8",
+            "claude-sonnet-4-6",
+        )
         assert "claude-sonnet-4-20250514" not in result.suggestions
         assert "claude-opus-4-20250514" not in result.suggestions
         assert "claude-opus-4-1-20250805" not in result.suggestions

@@ -9,6 +9,10 @@ generated_by: codex
 
 # Tier 1 v1.6.0 Claude falsification follow-up chat log
 
+> **Historical-summary notice (2026-07-16):** The later consolidated review
+> supersedes the model-policy decision summarized below. This file remains the
+> faithful platform-exception record for the earlier run.
+
 **Run date:** 2026-07-16
 **Platform:** Codex desktop
 **Raw transcript:** Preserved in the Codex desktop task; the platform does not

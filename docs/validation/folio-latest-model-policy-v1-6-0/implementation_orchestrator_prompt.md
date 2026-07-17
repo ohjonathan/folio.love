@@ -13,6 +13,10 @@ concepts:
 
 # Implementation Orchestrator Prompt - folio-latest-model-policy-v1-6-0
 
+> **Historical handoff notice (2026-07-16):** This prompt records the original
+> implementation baseline. Spec v1.4 and the consolidated PR #88 falsification
+> follow-up supersede its Sonnet 4.6 default and earlier validation assumptions.
+
 You are the implementation orchestrator for `folio-latest-model-policy-v1-6-0`
 in `/Users/jonathanoh/Developer/folio.love`.
 

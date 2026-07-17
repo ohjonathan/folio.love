@@ -11,11 +11,11 @@ from types import MappingProxyType
 from typing import Iterable, Literal, Mapping
 
 
-MODEL_POLICY_VERSION = "2026-07-16.1"
+MODEL_POLICY_VERSION = "2026-07-16.2"
 
 DEFAULT_MODELS: Mapping[str, str] = MappingProxyType(
     {
-        "anthropic": "claude-sonnet-4-6",
+        "anthropic": "claude-sonnet-5",
         "openai": "gpt-5.6-terra",
         "google": "gemini-3.5-flash",
     }
@@ -39,7 +39,7 @@ class _ModelLifecycle:
     """Dated lifecycle metadata for an exact provider model ID."""
 
     state: ModelLifecycleState
-    replacement: str
+    migration_target: str
     retirement_date: str
 
 
@@ -47,19 +47,41 @@ _MODEL_LIFECYCLES: Mapping[tuple[str, str], _ModelLifecycle] = MappingProxyType(
     {
         ("anthropic", "claude-sonnet-4-20250514"): _ModelLifecycle(
             state="retired",
-            replacement="claude-sonnet-4-6",
+            # Anthropic's retirement table points first to Sonnet 4.6.  The
+            # current Folio policy collapses that chain through Anthropic's
+            # documented drop-in Sonnet 5 upgrade so new configuration does
+            # not target the previous generation.
+            migration_target="claude-sonnet-5",
             retirement_date="2026-06-15",
         ),
         ("anthropic", "claude-opus-4-20250514"): _ModelLifecycle(
             state="retired",
-            replacement="claude-opus-4-8",
+            migration_target="claude-opus-4-8",
             retirement_date="2026-06-15",
         ),
         ("anthropic", "claude-opus-4-1-20250805"): _ModelLifecycle(
             state="deprecated",
-            replacement="claude-opus-4-8",
+            migration_target="claude-opus-4-8",
             retirement_date="2026-08-05",
         ),
+    }
+)
+
+_KNOWN_STABLE_MODELS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "anthropic": frozenset(
+            {
+                "claude-sonnet-5",
+                "claude-sonnet-4-6",
+                "claude-opus-4-6",
+                "claude-opus-4-7",
+                "claude-opus-4-8",
+                "claude-fable-5",
+                "claude-mythos-5",
+            }
+        ),
+        "openai": frozenset({"gpt-5.6-terra"}),
+        "google": frozenset({"gemini-3.5-flash"}),
     }
 )
 
@@ -85,9 +107,9 @@ def classify_model(
     """Classify a configured ID without resolving or changing it.
 
     Google IDs ending exactly in ``-latest`` are dynamic only when supplied by
-    the user.  Anthropic's dateless 4.6 IDs are pinned release identifiers, not
-    aliases.  IDs not represented in this dated policy remain explicit and
-    usable, but are classified as ``explicit_unknown``.
+    the user. Anthropic's dateless Sonnet 5 and curated 4.x IDs are pinned
+    release identifiers, not aliases. IDs not represented in this dated policy
+    remain explicit and usable, but are classified as ``explicit_unknown``.
     """
 
     if provider not in DEFAULT_MODELS:
@@ -96,9 +118,7 @@ def classify_model(
         return "explicit_unknown"
     if explicitly_configured and provider == "google" and model.endswith("-latest"):
         return "dynamic_alias"
-    if model == DEFAULT_MODELS[provider]:
-        return "stable"
-    if provider == "anthropic" and model.startswith("claude-") and model.endswith("-4-6"):
+    if model in _KNOWN_STABLE_MODELS[provider]:
         return "stable"
     if not explicitly_configured:
         return "stable"
@@ -117,19 +137,19 @@ def model_policy_warnings(
     if lifecycle.state == "retired":
         message = (
             "The configured model is retired; review the suggested pinned "
-            "replacement before changing configuration."
+            "migration target before changing configuration."
         )
     else:
         message = (
             "The configured model is deprecated and is scheduled to retire on "
-            f"{lifecycle.retirement_date}; review the suggested pinned replacement "
+            f"{lifecycle.retirement_date}; review the suggested pinned migration target "
             "before changing configuration."
         )
     return (
         ModelPolicyWarning(
             code=f"model_{lifecycle.state}",
             message=message,
-            suggested_model=lifecycle.replacement,
+            suggested_model=lifecycle.migration_target,
         ),
     )
 
@@ -144,7 +164,7 @@ def rank_model_suggestions(
     """Rank at most ``limit`` advisory IDs deterministically.
 
     The caller supplies IDs returned by the same provider, so this function
-    never mixes providers.  Ranking favors the known retirement replacement,
+    never mixes providers. Ranking favors the known lifecycle migration target,
     then the dated provider default, then IDs sharing the longest prefix with
     the configured ID.  Suggestions never mutate the configured value.
     """
@@ -161,7 +181,7 @@ def rank_model_suggestions(
         and (provider, candidate) not in _MODEL_LIFECYCLES
     }
     lifecycle = _MODEL_LIFECYCLES.get((provider, configured_model))
-    replacement = lifecycle.replacement if lifecycle is not None else None
+    migration_target = lifecycle.migration_target if lifecycle is not None else None
     default = DEFAULT_MODELS.get(provider)
 
     def common_prefix_length(left: str, right: str) -> int:
@@ -175,7 +195,7 @@ def rank_model_suggestions(
     def sort_key(candidate: str) -> tuple[int, int, int, int, str]:
         semantic = classify_model(provider, candidate)
         return (
-            0 if candidate == replacement else 1,
+            0 if candidate == migration_target else 1,
             0 if candidate == default else 1,
             0 if semantic == "stable" else 1,
             -common_prefix_length(configured_model, candidate),

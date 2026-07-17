@@ -105,7 +105,9 @@ folio setup llm
 
 Setup prompts for the API key with hidden input, stores it in an ignored
 mode-0600 `.folio.env`, validates the configured model, and never accepts a
-plaintext API key as a command-line option.
+plaintext API key as a command-line option. Pasted secrets containing Unicode
+record separators are rejected before any file is changed, preventing an
+invisible separator from truncating the stored credential.
 
 **First conversion**
 
@@ -145,7 +147,9 @@ folio doctor deck.pptx --require-llm --json
 
 Checks are reported as `PASS`, `WARN`, `FAIL`, or `SKIP`. JSON mode emits a
 stable `1.0` envelope containing `ready`, `llm_mode`, and sanitized check and
-remediation records. With no source, doctor reports installation-wide
+remediation records. It also includes `degraded`, which is true only when
+applicable LLM work is skipped under the graceful default. With no source,
+doctor reports installation-wide
 capabilities; pass a source for the exact workflow decision.
 
 `ready` means the command can proceed safely under the requested policy; it
@@ -561,7 +565,7 @@ llm:
   profiles:
     high_quality_anthropic:
       provider: anthropic
-      model: claude-sonnet-4-6
+      model: claude-sonnet-5
       api_key_env: ANTHROPIC_API_KEY
       # base_url_env: ANTHROPIC_BASE_URL  # Uncomment only for a gateway
 
@@ -600,14 +604,21 @@ conversion:
 
 With no `folio.yaml`, Folio uses sensible defaults: output goes to `./library`,
 images render at 150 DPI, and analysis uses Anthropic
-`claude-sonnet-4-6` if `ANTHROPIC_API_KEY` is set. This is the dated policy's
-active compatibility default and Anthropic's exact Sonnet 4 retirement
-replacement, not a promise to select the newest model generation. Folio never
-silently changes an explicit model ID. Interaction analysis uses an 8192-token
+`claude-sonnet-5` if `ANTHROPIC_API_KEY` is set. This is the dated policy's
+current Sonnet target: Folio chains Anthropic's direct Sonnet 4 retirement hop
+through 4.6 to Anthropic's current Sonnet 5 migration recommendation. Folio
+never silently changes an explicit model ID. Interaction analysis uses an 8192-token
 response budget by default. When a provider reports truncation,
 Folio discards the response, retries that profile once with twice the configured
 `interaction_max_tokens` budget (up to 32768), then tries configured fallback
 profiles with their own provider budgets.
+
+For Anthropic's dated post-Opus-4.6 model IDs, Folio omits unsupported
+sampling parameters from Messages API requests. The base install requires an
+Anthropic SDK version with explicit Sonnet 5 API support. Visible text is
+collected without exposing thinking blocks. Existing explicit 4.6 or
+enterprise-gateway model IDs remain unchanged and retain their prior request
+shape.
 
 | Environment Variable | Purpose |
 |---------------------|---------|

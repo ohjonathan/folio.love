@@ -66,3 +66,15 @@ fixed through deterministic remediation, docs, and copied-config tests; fatal
 default gateway behavior was rejected because it contradicts the frozen
 graceful-degradation contract. See `claude_falsification_followup.md` for the
 full evidence and direct regression mapping.
+
+## Consolidated external-falsification correction (2026-07-16)
+
+The later consolidated Claude review falsified the preceding decision to keep
+4.6 as Folio's current target and found two env-writer corruption paths. All
+consolidated issues are now implemented: policy `2026-07-16.2` uses Sonnet 5 as
+the effective target/default while truthfully preserving the direct vendor
+4-to-4.6 hop; current request shape and SDK floor are compatible; env reader
+and writers share all record boundaries with narrow legacy repair; doctor JSON
+has explicit degradation; positional slicing is removed; representative v1.5
+config loading and host-isolated PDF batch behavior are tested. The paired
+consolidated follow-up and Tier-1 quartet supersede the earlier readiness call.

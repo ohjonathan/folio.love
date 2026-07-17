@@ -27,6 +27,8 @@ from urllib.parse import urlparse
 
 import yaml
 
+from .config import ENV_RECORD_TERMINATORS
+
 
 _PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -572,9 +574,12 @@ def _validation_outcome(value: Any) -> str:
 def _validate_secret(secret: str) -> None:
     if not isinstance(secret, str) or not secret:
         raise SetupValidationError("An API key is required. No files were changed.")
-    if any(char in secret for char in ("\r", "\n", "\x00")):
+    if "\x00" in secret or any(
+        terminator in secret for terminator in ENV_RECORD_TERMINATORS
+    ):
         raise SetupValidationError(
-            "The API key contains an unsupported control character. No files were changed."
+            "The API key contains an unsupported record separator or control "
+            "character. No files were changed."
         )
 
 
@@ -582,7 +587,8 @@ def _validate_base_url(value: str) -> None:
     if (
         not isinstance(value, str)
         or not value
-        or any(char in value for char in ("\r", "\n", "\x00"))
+        or "\x00" in value
+        or any(terminator in value for terminator in ENV_RECORD_TERMINATORS)
         or any(ord(char) < 32 or ord(char) == 127 for char in value)
     ):
         raise SetupValidationError("The supplied gateway URL is invalid.")
@@ -671,7 +677,11 @@ def _ensure_final_env_ignore(content: str) -> str:
 def _upsert_env_values(content: str, updates: Mapping[str, str]) -> str:
     for name, value in updates.items():
         _validate_env_name(name, "environment name")
-        if any(char in value for char in ("\r", "\n", "\x00")):
+        if (
+            not isinstance(value, str)
+            or "\x00" in value
+            or any(terminator in value for terminator in ENV_RECORD_TERMINATORS)
+        ):
             raise SetupValidationError("An environment value is invalid.")
 
     lines = content.splitlines(keepends=True)
@@ -694,21 +704,52 @@ def _upsert_env_values(content: str, updates: Mapping[str, str]) -> str:
                 "A selected environment record is malformed."
             )
 
+    remove_indices: set[int] = set()
     for name, indices in locations.items():
         if len(indices) > 1:
-            raise SetupValidationError(
-                "A selected environment name is assigned more than once."
-            )
+            if not _is_legacy_embedded_duplicate_tail(lines, indices):
+                raise SetupValidationError(
+                    "A selected environment name is assigned more than once."
+                )
+            # Older setup versions admitted the extended splitlines record
+            # terminators inside a value.  A second assignment before the
+            # next CR/LF boundary is therefore part of that corrupt value's
+            # tail, not a separately written record.  The caller's new value
+            # is authoritative, so discard only those duplicate tail records.
+            remove_indices.update(indices[1:])
         rendered = f"{name}={updates[name]}"
         if indices:
             index = indices[0]
             _body, ending = _split_line_ending(lines[index])
             lines[index] = rendered + ending
         else:
-            if lines and not lines[-1].endswith(("\n", "\r")):
+            if lines and not _split_line_ending(lines[-1])[1]:
                 lines[-1] += "\n"
             lines.append(rendered + "\n")
-    return "".join(lines)
+    return "".join(
+        line for index, line in enumerate(lines) if index not in remove_indices
+    )
+
+
+def _is_legacy_embedded_duplicate_tail(
+    lines: list[str],
+    indices: list[int],
+) -> bool:
+    """Identify duplicates embedded in one value by the former writer bug.
+
+    The old validator rejected CR/LF but admitted every other ``splitlines``
+    boundary.  Consequently, duplicate selected assignments belong to one
+    formerly written value only when every boundary from the first assignment
+    through the final duplicate is an extended (non-CR/LF) terminator.  Normal
+    duplicate records remain a hard error.
+    """
+
+    first, last = indices[0], indices[-1]
+    for index in range(first, last):
+        _body, ending = _split_line_ending(lines[index])
+        if ending not in ENV_RECORD_TERMINATORS or ending in {"\r", "\n"}:
+            return False
+    return True
 
 
 def _lookup_env_value(content: str, selected_name: str) -> str | None:
@@ -743,7 +784,7 @@ def _line_mentions_selected_name(
 def _split_line_ending(line: str) -> tuple[str, str]:
     if line.endswith("\r\n"):
         return line[:-2], "\r\n"
-    if line.endswith(("\n", "\r")):
+    if line and line[-1] in ENV_RECORD_TERMINATORS:
         return line[:-1], line[-1:]
     return line, ""
 

@@ -14,7 +14,7 @@ llm:
   profiles:
     anthropic_sonnet:
       provider: anthropic
-      model: claude-sonnet-4-6
+      model: claude-sonnet-5
       api_key_env: ANTHROPIC_API_KEY
       # base_url_env: ANTHROPIC_BASE_URL  # Uncomment only for a gateway.
 

@@ -106,3 +106,14 @@ Local follow-up validation is green at 2373 passed, 5 skipped on Python 3.10,
 3.13, and 3.14, plus clean-wheel PPTX extraction. The aggregate gate passes
 20/20, and GitHub Actions passes on Python 3.10 and 3.13 for code-bearing commit
 `7161eed`. Draft-PR-only and strict-P3 limitations remain unchanged.
+
+## Consolidated-review addendum (2026-07-16)
+
+Comment `issuecomment-4998300561` found additional code blockers after the
+first follow-up: the effective Sonnet target and two Unicode env-writer paths.
+It also identified doctor JSON, v1.5 compatibility, and PDF test-isolation
+gaps. The original “Preserved blockers: None” line is therefore historical and
+falsified, not current evidence. The consolidated follow-up implements every
+item and records a new validation quartet. Draft-PR-only scope and the strict-
+P3 limitation remain unchanged; current quantitative gate results live in the
+consolidated Tier-1 report.

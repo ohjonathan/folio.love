@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 import folio.setup as setup_service
-from folio.config import FolioConfig
+from folio.config import ENV_RECORD_TERMINATORS, FolioConfig
 from folio.setup import (
     SetupPublicationError,
     SetupSecurityError,
@@ -24,10 +24,13 @@ from folio.setup import (
 
 
 DEFAULT_MODELS = {
-    "anthropic": "claude-sonnet-4-6",
+    "anthropic": "claude-sonnet-5",
     "openai": "gpt-5.6-terra",
     "google": "gemini-3.5-flash",
 }
+
+_RECORD_TERMINATORS = sorted(ENV_RECORD_TERMINATORS, key=ord)
+_INVALID_ENV_VALUE_MARKERS = ["\x00", *_RECORD_TERMINATORS]
 
 
 def _default_model(provider: str) -> str:
@@ -75,7 +78,7 @@ def test_prepare_then_apply_creates_minimal_safe_config(tmp_path):
     assert not plan.config_path.exists()
     assert plan.profile_name == "default"
     assert plan.provider == "anthropic"
-    assert plan.model == "claude-sonnet-4-6"
+    assert plan.model == "claude-sonnet-5"
     assert plan.api_key_env == "ANTHROPIC_API_KEY"
     assert plan.base_url_env == ""
     assert plan.routed is True
@@ -86,7 +89,7 @@ def test_prepare_then_apply_creates_minimal_safe_config(tmp_path):
     assert config["env_file"] == ".folio.env"
     assert config["llm"]["profiles"]["default"] == {
         "provider": "anthropic",
-        "model": "claude-sonnet-4-6",
+        "model": "claude-sonnet-5",
         "api_key_env": "ANTHROPIC_API_KEY",
         "base_url_env": "",
     }
@@ -228,7 +231,15 @@ def test_unavailable_or_raising_model_validation_changes_nothing(tmp_path):
     assert not plan.gitignore_path.exists()
 
 
-@pytest.mark.parametrize("secret", ["", "bad\nkey", "bad\rkey", "bad\x00key"])
+@pytest.mark.parametrize(
+    "secret",
+    ["", *(f"bad{marker}key" for marker in _INVALID_ENV_VALUE_MARKERS)],
+    ids=[
+        "empty",
+        "nul",
+        *(f"record-terminator-U+{ord(marker):04X}" for marker in _RECORD_TERMINATORS),
+    ],
+)
 def test_invalid_secret_is_rejected_without_writes(tmp_path, secret):
     plan = _prepare(tmp_path)
     with pytest.raises(SetupValidationError) as exc_info:
@@ -238,6 +249,22 @@ def test_invalid_secret_is_rejected_without_writes(tmp_path, secret):
     assert not plan.gitignore_path.exists()
     assert not plan.config_path.exists()
     assert not plan.env_path.exists()
+
+
+@pytest.mark.parametrize(
+    "marker",
+    _INVALID_ENV_VALUE_MARKERS,
+    ids=[
+        "nul",
+        *(f"record-terminator-U+{ord(marker):04X}" for marker in _RECORD_TERMINATORS),
+    ],
+)
+def test_env_upsert_rejects_every_reader_boundary_and_nul(marker):
+    with pytest.raises(SetupValidationError, match="environment value is invalid"):
+        setup_service._upsert_env_values(
+            "ANTHROPIC_API_KEY=old\n",
+            {"ANTHROPIC_API_KEY": f"new{marker}tail"},
+        )
 
 
 @pytest.mark.parametrize(
@@ -251,6 +278,8 @@ def test_invalid_secret_is_rejected_without_writes(tmp_path, secret):
         "https://gateway.example.test/path#fragment",
         "https://gateway.example.test:99999",
         "https://gateway.example.test\npublic.example.test",
+        "https://gateway.example.test\x85public.example.test",
+        "https://gateway.example.test\u2028public.example.test",
     ],
 )
 def test_invalid_gateway_is_rejected_during_prepare(tmp_path, url):
@@ -629,6 +658,72 @@ def test_literal_env_writer_round_trip_and_duplicate_refusal(tmp_path):
         _apply(duplicate_plan, "three")
     assert not duplicate_plan.gitignore_path.exists()
     assert not duplicate_plan.config_path.exists()
+
+
+@pytest.mark.parametrize(
+    "terminator",
+    ["\r\n", *_RECORD_TERMINATORS],
+    ids=[
+        "CRLF",
+        *(f"U+{ord(terminator):04X}" for terminator in _RECORD_TERMINATORS),
+    ],
+)
+def test_env_upsert_preserves_every_existing_record_terminator(terminator):
+    content = f"ANTHROPIC_API_KEY=old{terminator}UNRELATED=preserved\n"
+
+    updated = setup_service._upsert_env_values(
+        content,
+        {"ANTHROPIC_API_KEY": "new"},
+    )
+
+    assert updated == (
+        f"ANTHROPIC_API_KEY=new{terminator}UNRELATED=preserved\n"
+    )
+
+
+@pytest.mark.parametrize("terminator", ["\x85", "\u2028"])
+def test_setup_repairs_legacy_extended_terminator_and_duplicate_tail(
+    tmp_path, terminator
+):
+    env_path = tmp_path / ".folio.env"
+    env_path.write_text(
+        "ANTHROPIC_API_KEY=old"
+        f"{terminator}LEFTOVER"
+        f"{terminator}ANTHROPIC_API_KEY=stale\n"
+        "UNRELATED=preserved\n",
+        encoding="utf-8",
+    )
+    plan = _prepare(tmp_path)
+
+    _apply(plan, "new")
+
+    assert env_path.read_text(encoding="utf-8") == (
+        "ANTHROPIC_API_KEY=new"
+        f"{terminator}LEFTOVER"
+        f"{terminator}UNRELATED=preserved\n"
+    )
+    assert setup_service._lookup_env_value(
+        env_path.read_text(encoding="utf-8"),
+        "ANTHROPIC_API_KEY",
+    ) == "new"
+
+
+def test_setup_still_refuses_duplicates_after_a_normal_record_boundary(tmp_path):
+    env_path = tmp_path / ".folio.env"
+    env_path.write_text(
+        "ANTHROPIC_API_KEY=one\u2028LEFTOVER\n"
+        "ANTHROPIC_API_KEY=two\n",
+        encoding="utf-8",
+    )
+    plan = _prepare(tmp_path)
+
+    with pytest.raises(SetupValidationError, match="more than once"):
+        _apply(plan, "new")
+
+    assert env_path.read_text(encoding="utf-8") == (
+        "ANTHROPIC_API_KEY=one\u2028LEFTOVER\n"
+        "ANTHROPIC_API_KEY=two\n"
+    )
 
 
 @pytest.mark.parametrize(

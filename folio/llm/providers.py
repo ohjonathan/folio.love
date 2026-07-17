@@ -39,6 +39,20 @@ _DEFAULT_API_KEY_ENV = {
 }
 
 
+# Anthropic rejects non-default sampling parameters for these dated public
+# model IDs. Keep this exact so private gateways and future IDs retain their
+# configured request semantics until the policy is deliberately refreshed.
+_ANTHROPIC_MODELS_WITHOUT_TEMPERATURE = frozenset(
+    {
+        "claude-sonnet-5",
+        "claude-opus-4-7",
+        "claude-opus-4-8",
+        "claude-fable-5",
+        "claude-mythos-5",
+    }
+)
+
+
 def _parse_retry_after(headers) -> float | None:
     """Extract Retry-After seconds from response headers."""
     if headers is None:
@@ -52,6 +66,32 @@ def _parse_retry_after(headers) -> float | None:
         return float(val)
     except (ValueError, TypeError):
         return None
+
+
+def _anthropic_rejects_temperature(model: str) -> bool:
+    """Return whether a dated public Claude ID rejects temperature."""
+
+    return model in _ANTHROPIC_MODELS_WITHOUT_TEMPERATURE
+
+
+def _anthropic_visible_text(content: Any) -> str:
+    """Join visible text blocks without exposing thinking/refusal content."""
+
+    try:
+        blocks = iter(content)
+    except TypeError:
+        return ""
+    visible: list[str] = []
+    for block in blocks:
+        if isinstance(block, dict):
+            block_type = block.get("type")
+            block_text = block.get("text")
+        else:
+            block_type = getattr(block, "type", None)
+            block_text = getattr(block, "text", None)
+        if block_type == "text" and isinstance(block_text, str):
+            visible.append(block_text)
+    return "".join(visible)
 
 
 def _resolve_base_url(base_url_env: str) -> str | None:
@@ -451,15 +491,16 @@ class AnthropicAnalysisProvider:
             "max_tokens": inp.max_tokens,
             "timeout": inp.timeout_seconds or 120.0,
             "messages": [{"role": "user", "content": content}],
-            "temperature": inp.temperature,
         }
+        if not _anthropic_rejects_temperature(model):
+            kwargs["temperature"] = inp.temperature
         if inp.system_prompt:
             kwargs["system"] = inp.system_prompt
 
         response = client.messages.create(**kwargs)
 
         truncated = getattr(response, "stop_reason", None) == "max_tokens"
-        raw_text = response.content[0].text
+        raw_text = _anthropic_visible_text(response.content)
 
         # Extract token usage
         usage = TokenUsage()

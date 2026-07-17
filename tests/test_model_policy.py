@@ -13,9 +13,9 @@ from folio.llm.model_policy import (
 
 
 def test_policy_version_and_provider_defaults_are_pinned():
-    assert MODEL_POLICY_VERSION == "2026-07-16.1"
+    assert MODEL_POLICY_VERSION == "2026-07-16.2"
     assert dict(DEFAULT_MODELS) == {
-        "anthropic": "claude-sonnet-4-6",
+        "anthropic": "claude-sonnet-5",
         "openai": "gpt-5.6-terra",
         "google": "gemini-3.5-flash",
     }
@@ -34,8 +34,13 @@ def test_unknown_provider_default_is_rejected():
 @pytest.mark.parametrize(
     ("provider", "model"),
     [
+        ("anthropic", "claude-sonnet-5"),
         ("anthropic", "claude-sonnet-4-6"),
         ("anthropic", "claude-opus-4-6"),
+        ("anthropic", "claude-opus-4-7"),
+        ("anthropic", "claude-opus-4-8"),
+        ("anthropic", "claude-fable-5"),
+        ("anthropic", "claude-mythos-5"),
         ("openai", "gpt-5.6-terra"),
         ("google", "gemini-3.5-flash"),
     ],
@@ -59,13 +64,17 @@ def test_explicit_unknown_is_preserved_as_unknown():
     assert configured == "gpt-private-enterprise-snapshot"
 
 
+def test_anthropic_version_like_private_id_is_not_inferred_stable():
+    assert classify_model("anthropic", "claude-zeta-4-6") == "explicit_unknown"
+
+
 @pytest.mark.parametrize(
     ("configured", "code", "replacement"),
     [
         (
             "claude-sonnet-4-20250514",
             "model_retired",
-            "claude-sonnet-4-6",
+            "claude-sonnet-5",
         ),
         ("claude-opus-4-20250514", "model_retired", "claude-opus-4-8"),
         (
@@ -98,6 +107,7 @@ def test_lifecycle_models_are_not_classified_as_stable(model):
 def test_suggestions_are_deterministic_unique_and_capped_at_three():
     available = [
         "claude-opus-4-6",
+        "claude-sonnet-5",
         "claude-sonnet-4-6",
         "claude-haiku-4-5",
         "claude-sonnet-4-6",
@@ -110,7 +120,7 @@ def test_suggestions_are_deterministic_unique_and_capped_at_three():
         "anthropic", "claude-sonnet-4-20250514", reversed(available)
     )
     assert first == second
-    assert first[0] == "claude-sonnet-4-6"
+    assert first[0] == "claude-sonnet-5"
     assert len(first) == 3
     assert len(set(first)) == len(first)
 
@@ -135,10 +145,19 @@ def test_suggestions_exclude_all_known_lifecycle_ids():
     suggestions = rank_model_suggestions(
         "anthropic",
         "claude-missing",
-        [*lifecycle_ids, "claude-sonnet-4-6", "claude-opus-4-8"],
+        [
+            *lifecycle_ids,
+            "claude-sonnet-5",
+            "claude-sonnet-4-6",
+            "claude-opus-4-8",
+        ],
     )
     assert lifecycle_ids.isdisjoint(suggestions)
-    assert suggestions == ("claude-sonnet-4-6", "claude-opus-4-8")
+    assert suggestions == (
+        "claude-sonnet-5",
+        "claude-opus-4-8",
+        "claude-sonnet-4-6",
+    )
 
 
 def test_negative_suggestion_limit_is_rejected():

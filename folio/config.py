@@ -67,6 +67,24 @@ _DEFAULT_API_KEY_ENV = {
 
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+# Keep env-file writers and readers on one record-boundary contract.  These
+# are the single-character boundaries recognized by ``str.splitlines``;
+# CRLF is the corresponding two-character boundary.
+ENV_RECORD_TERMINATORS: frozenset[str] = frozenset(
+    {
+        "\r",      # carriage return
+        "\n",      # line feed
+        "\x0b",    # vertical tab
+        "\x0c",    # form feed
+        "\x1c",    # file separator
+        "\x1d",    # group separator
+        "\x1e",    # record separator
+        "\x85",    # next line
+        "\u2028",  # line separator
+        "\u2029",  # paragraph separator
+    }
+)
+
 
 @dataclass
 class SourceConfig:
@@ -781,9 +799,12 @@ def load_selected_env_file(
 ) -> dict[str, str]:
     """Parse selected inert ``NAME=VALUE`` records from a regular file.
 
-    Values are returned exactly as written after the first equals sign.  No
-    shell syntax, interpolation, trimming, quoting, or escape processing is
-    performed.  Unselected records are ignored rather than retained.
+    Records use the same boundaries as :meth:`str.splitlines`: CR, LF, CRLF,
+    VT, FF, FS, GS, RS, NEL, LS, and PS.  Values are returned exactly as
+    written after the first equals sign.  No shell syntax, interpolation,
+    trimming, quoting, or escape processing is performed.  Unselected records
+    are ignored rather than retained, while malformed or duplicate selected
+    records are rejected.
     """
 
     path = Path(path)

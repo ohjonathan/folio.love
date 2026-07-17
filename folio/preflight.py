@@ -34,7 +34,7 @@ from .pipeline.text import (
 
 
 SCHEMA_VERSION = "1.0"
-CHECK_IDS = (
+LOCAL_CHECK_IDS = (
     "config.structure",
     "source.selection",
     "extract.pptx",
@@ -42,12 +42,15 @@ CHECK_IDS = (
     "extract.docx",
     "dependency.poppler",
     "renderer.office",
+)
+LLM_CHECK_IDS = (
     "llm.credentials",
     "llm.gateway",
     "llm.model",
     "llm.fallbacks",
     "model.policy",
 )
+CHECK_IDS = (*LOCAL_CHECK_IDS, *LLM_CHECK_IDS)
 REASON_CODES = frozenset(
     {
         "ok",
@@ -186,9 +189,24 @@ class PreflightReport:
         return {
             "schema_version": self.schema_version,
             "ready": self.ready,
+            "degraded": self.degraded,
             "llm_mode": self.llm_mode,
             "checks": [check.to_dict() for check in self.checks],
         }
+
+    @property
+    def degraded(self) -> bool:
+        """Return whether applicable LLM work was explicitly skipped.
+
+        ``skip`` also represents workflows where LLM analysis does not apply,
+        so the mode alone is not enough to derive degradation.  Check IDs make
+        that distinction stable even if the public check order later changes.
+        """
+
+        return self.llm_mode == "skip" and any(
+            check.id in LLM_CHECK_IDS and check.code != "not_applicable"
+            for check in self.checks
+        )
 
 
 @dataclass(frozen=True)
@@ -716,7 +734,7 @@ def run_preflight(
         # conversion configuration.  Preserve the fixed shape and fail closed.
         local = tuple(
             _skip(check_id, "This check was not run because configuration is invalid.")
-            for check_id in CHECK_IDS[2:7]
+            for check_id in LOCAL_CHECK_IDS[2:]
         )
     else:
         needs = _source_needs(selected)
@@ -740,7 +758,7 @@ def run_preflight(
     if local_failed:
         llm_checks = tuple(
             _skip(check_id, "LLM readiness was not checked because local readiness failed.")
-            for check_id in CHECK_IDS[7:]
+            for check_id in LLM_CHECK_IDS
         )
         return PreflightReport(
             ready=False,
@@ -751,7 +769,7 @@ def run_preflight(
     if not needs.llm:
         llm_checks = tuple(
             _skip(check_id, "LLM analysis is not applicable to the selected sources.")
-            for check_id in CHECK_IDS[7:]
+            for check_id in LLM_CHECK_IDS
         )
         return PreflightReport(
             ready=True,

@@ -57,6 +57,13 @@ passes; strict P3 remains deliberately uncertified.
 - Lifecycle policy needs two independent axes: semantic pinning/dynamic-alias
   behavior and provider deprecation/retirement state. Treating “stable ID
   shape” as “active lifecycle” allowed a retired model to rank first.
+- The first external-review response over-anchored on the literal deprecation
+  table and missed the release-policy question. Correct synthesis preserves the
+  direct Sonnet 4-to-4.6 hop while chaining it to the current Sonnet 5 target,
+  then verifies that request parameters and SDK support make that target usable.
+- Env-file safety requires one record-boundary definition shared by parser,
+  validators, and updater. Rejecting only CR/LF let invisible Unicode
+  separators truncate secrets and graft stale tails despite atomic 0600 writes.
 
 ## Quantitative record
 
@@ -69,6 +76,12 @@ passes; strict P3 remains deliberately uncertified.
 
 Post-PR-falsification local result: 2373 passed, 5 skipped on all three Python
 versions, plus a clean-wheel real-PPTX PASS.
+
+The consolidated-review rerun supersedes that earlier quantitative endpoint;
+its local endpoint is 2438 passed, 5 skipped on Python 3.10, 3.13, and the
+local interpreter, plus clean-wheel PPTX/Anthropic PASS and aggregate 22/22.
+The final pushed-commit CI result is recorded in
+`tier1_v1_6_0_consolidated_falsification_followup_report.md`.
 
 ## Follow-ups
 

@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from folio.config import FolioConfig, load_selected_env_file
+from folio.config import (
+    ENV_RECORD_TERMINATORS,
+    FolioConfig,
+    load_selected_env_file,
+)
 from folio.llm.types import ProviderConfigurationError
 
 
@@ -18,7 +22,7 @@ class TestNullYAMLSections:
             f.flush()
             config = FolioConfig.load(Path(f.name))
         assert config.llm.provider == "anthropic"
-        assert config.llm.model == "claude-sonnet-4-6"
+        assert config.llm.model == "claude-sonnet-5"
 
     def test_conversion_null(self):
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
@@ -81,7 +85,7 @@ class TestLLMProfiles:
         profile = config.llm.resolve_profile()
         assert profile.name == "default"
         assert profile.provider == "anthropic"
-        assert profile.model == "claude-sonnet-4-6"
+        assert profile.model == "claude-sonnet-5"
 
     def test_override_profile_resolution(self):
         from folio.config import LLMProfile, LLMConfig, LLMRoute
@@ -551,6 +555,83 @@ class TestLargeDocumentWarnPages:
             FolioConfig(conversion=ConversionConfig(large_document_warn_pages=-1))
 
 
+class TestV15ConfigCompatibility:
+    def test_representative_v1_5_folio_yaml_loads_unchanged(self, tmp_path):
+        """The profile/routing/provider shape shipped in v1.5 remains loadable."""
+        path = tmp_path / "folio.yaml"
+        path.write_text(
+            """library_root: ./library
+
+sources:
+  - name: client_engagement
+    path: ./path/to/engagement/documents
+    target_prefix: Client Name
+  - name: validation_corpus
+    path: ./tests/validation/corpus
+    target_prefix: ''
+
+llm:
+  profiles:
+    anthropic_sonnet:
+      provider: anthropic
+      model: claude-sonnet-4-20250514
+      api_key_env: ANTHROPIC_API_KEY
+      base_url_env: ANTHROPIC_BASE_URL
+    openai_gpt4o:
+      provider: openai
+      model: gpt-4o
+      api_key_env: OPENAI_API_KEY
+      base_url_env: OPENAI_BASE_URL
+    google_gemini:
+      provider: google
+      model: gemini-2.5-pro
+      api_key_env: GEMINI_API_KEY
+      base_url_env: GEMINI_BASE_URL
+  routing:
+    default:
+      primary: anthropic_sonnet
+      fallbacks: [openai_gpt4o]
+    convert:
+      primary: anthropic_sonnet
+      fallbacks: [openai_gpt4o, google_gemini]
+    enrich:
+      primary: anthropic_sonnet
+      fallbacks: [openai_gpt4o]
+
+providers:
+  anthropic:
+    interaction_max_tokens: 16384
+
+conversion:
+  image_dpi: 150
+  image_format: png
+  default_passes: 1
+  density_threshold: 2.0
+  pptx_renderer: powerpoint
+  libreoffice_timeout: 120
+""",
+            encoding="utf-8",
+        )
+
+        config = FolioConfig.load(path)
+
+        assert config.library_root == Path("library")
+        assert [source.name for source in config.sources] == [
+            "client_engagement",
+            "validation_corpus",
+        ]
+        assert config.llm.resolve_profile(task="convert").name == "anthropic_sonnet"
+        assert [
+            profile.name for profile in config.llm.get_fallbacks(task="convert")
+        ] == ["openai_gpt4o", "google_gemini"]
+        assert config.llm.profiles["anthropic_sonnet"].base_url_env == (
+            "ANTHROPIC_BASE_URL"
+        )
+        assert config.providers["anthropic"].interaction_max_tokens == 16384
+        assert config.conversion.pptx_renderer == "powerpoint"
+        assert config.conversion.libreoffice_timeout == 120
+
+
 class TestV16ModelDefaults:
     def test_missing_profile_model_is_provider_aware(self, tmp_path):
         path = tmp_path / "folio.yaml"
@@ -674,6 +755,37 @@ class TestSelectedEnvFileParser:
         path.write_text("SELECTED_TOKEN=one\nSELECTED_TOKEN=two\n", encoding="utf-8")
         with pytest.raises(ValueError, match="Duplicate selected"):
             load_selected_env_file(path, {"SELECTED_TOKEN"})
+
+    @pytest.mark.parametrize("terminator", ["\x85", "\u2028"])
+    def test_extended_terminator_duplicates_remain_conservatively_rejected(
+        self, tmp_path, terminator
+    ):
+        path = tmp_path / ".folio.env"
+        path.write_text(
+            f"SELECTED_TOKEN=one{terminator}SELECTED_TOKEN=two\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="Duplicate selected"):
+            load_selected_env_file(path, {"SELECTED_TOKEN"})
+
+    def test_record_terminator_definition_matches_splitlines(self):
+        assert ENV_RECORD_TERMINATORS == frozenset(
+            {
+                "\r",
+                "\n",
+                "\x0b",
+                "\x0c",
+                "\x1c",
+                "\x1d",
+                "\x1e",
+                "\x85",
+                "\u2028",
+                "\u2029",
+            }
+        )
+        for terminator in ENV_RECORD_TERMINATORS:
+            assert f"first{terminator}second".splitlines() == ["first", "second"]
 
     @pytest.mark.parametrize(
         "record",

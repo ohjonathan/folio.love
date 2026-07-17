@@ -47,6 +47,7 @@ def _mock_inspect_pages():
 def _mock_anthropic_response(text: str):
     mock_response = MagicMock()
     mock_content = MagicMock()
+    mock_content.type = "text"
     mock_content.text = text
     mock_response.content = [mock_content]
     mock_response.stop_reason = "end_turn"

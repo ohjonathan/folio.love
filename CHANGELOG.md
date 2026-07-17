@@ -27,11 +27,18 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
 
 - Plain `pip install folio-love` now installs `markitdown[pptx]>=0.1`, so PPTX
   text extraction is available without a separate optional install.
-- Setup defaults use the dated model policy: Anthropic `claude-sonnet-4-6`,
+- Setup defaults use the dated model policy: Anthropic `claude-sonnet-5`,
   OpenAI `gpt-5.6-terra`, and Google `gemini-3.5-flash`. Explicit configured
   model IDs are never changed automatically. The policy distinguishes retired
   models from deprecated models approaching retirement, filters both from
   provider suggestions, and keeps all replacement guidance advisory.
+- Anthropic requests omit unsupported sampling parameters for the dated
+  post-Opus-4.6 model set, and the base dependency now requires
+  `anthropic>=0.114.0` for explicit Sonnet 5 API support. Visible response text
+  is collected without exposing or assuming the position of thinking blocks.
+  The policy truthfully
+  chains Anthropic's direct Sonnet 4-to-4.6 retirement hop to the current
+  4.6-to-Sonnet-5 migration target.
 - CLI conversion, batch, and transcript ingest perform one shared preflight
   before output. Optional LLM unavailability suppresses downstream provider
   calls and saves visibly flagged degraded output; strict mode creates no
@@ -45,6 +52,12 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
 - Anthropic model suggestions exclude every known retired or deprecated ID.
   The dated lifecycle table now also covers retired Opus 4 and deprecated
   Opus 4.1, while preserving configured IDs and official replacement guidance.
+- Setup rejects every Unicode record terminator recognized by the env-file
+  reader, preserves those boundaries while updating legacy files, and safely
+  repairs duplicate tails produced by the previous writer without accepting
+  ordinary duplicate selected keys.
+- Doctor JSON now exposes an explicit `degraded` boolean derived from named
+  LLM checks; CLI readiness logic no longer depends on positional check slices.
 
 ### Breaking
 

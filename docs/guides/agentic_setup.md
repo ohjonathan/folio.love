@@ -32,6 +32,9 @@ variable such as `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, or
 `GEMINI_BASE_URL`, then reference that variable from the selected Folio LLM
 profile with `base_url_env`. Run `folio doctor` before creating output to check
 the selected dependency, renderer, credential, gateway, and model route.
+Use `folio setup llm` for credentials: hidden input and the env writer reject
+every record separator understood by the reader, including invisible Unicode
+line and paragraph separators.
 
 ---
 
@@ -101,7 +104,8 @@ route produces `llm_mode: skip`, suppresses later provider calls, and continues
 with flagged degraded output. Add `--require-llm` to fail before output instead.
 Use `folio doctor SOURCE --llm-profile NAME` to inspect the same decision
 directly; in its stable envelope, `ready` means the command may proceed under
-the requested strictness, while `llm_mode` says whether analysis will run.
+the requested strictness, `llm_mode` says whether analysis will run, and
+`degraded` explicitly marks an applicable graceful skip.
 
 Related runtime notes for agents and operators:
 

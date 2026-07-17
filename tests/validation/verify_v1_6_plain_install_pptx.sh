@@ -19,11 +19,17 @@ fi
 mkdir -p "$TMP_ROOT/work"
 cd "$TMP_ROOT/work"
 env -u PYTHONPATH "$TMP_ROOT/venv/bin/python" - <<'PY'
+from importlib.metadata import version
 from pathlib import Path
 
 from pptx import Presentation
 
 from folio.pipeline.text import extract_structured
+
+anthropic_version = tuple(
+    int(part) for part in version("anthropic").split(".")[:3]
+)
+assert anthropic_version >= (0, 114, 0), anthropic_version
 
 expected = "Folio plain-install PPTX extraction sentinel"
 path = Path("plain-install.pptx")
@@ -37,4 +43,5 @@ slides = extract_structured(path)
 assert slides, "plain wheel install returned no PPTX text"
 assert any(expected in item.full_text for item in slides.values()), slides
 print("plain-install-pptx: PASS")
+print(f"plain-install-anthropic: PASS ({version('anthropic')})")
 PY

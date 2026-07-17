@@ -13,6 +13,11 @@ status: completed
 
 # Proposal Review — folio-latest-model-policy-v1-6-0
 
+> **Historical review notice (2026-07-16):** The approved 2026-07-15 default
+> table is retained below as evidence of the decision external falsification
+> later corrected. Spec v1.4 and the consolidated PR #88 follow-up are the
+> current model-policy and JSON-contract authority.
+
 ## 1. Context header
 
 - **Proposal doc:** `docs/validation/folio-latest-model-policy-v1-6-0/pre_a_proposal.md`

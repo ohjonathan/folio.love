@@ -9,6 +9,11 @@ generated_by: codex
 
 # Tier 1 v1.6.0 Claude falsification follow-up report
 
+> **Superseded result notice (2026-07-16):** The later consolidated review
+> found real Sonnet-policy and env-writer blockers after this report passed.
+> Retain the results below as historical evidence; the consolidated follow-up
+> report is the current readiness record.
+
 **Run date:** 2026-07-16
 **Branch:** `codex/folio-latest-model-policy-v1-6-0`
 **Pull request:** #88

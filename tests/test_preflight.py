@@ -140,8 +140,15 @@ def test_report_has_exact_stable_envelope_and_redacts_live_state(tmp_path: Path)
     assert report.llm_mode == "run"
     assert tuple(check.id for check in report.checks) == CHECK_IDS
     payload = report.to_dict()
-    assert list(payload) == ["schema_version", "ready", "llm_mode", "checks"]
+    assert list(payload) == [
+        "schema_version",
+        "ready",
+        "degraded",
+        "llm_mode",
+        "checks",
+    ]
     assert payload["schema_version"] == "1.0"
+    assert payload["degraded"] is False
     assert len(payload["checks"]) == 12
     for check in payload["checks"]:
         assert list(check) == [
@@ -222,6 +229,7 @@ def test_transcript_does_not_invoke_irrelevant_local_inspectors(
 
     assert report.ready is True
     assert report.llm_mode == "run"
+    assert report.degraded is False
     assert all(
         _by_id(report, check_id).status == "skip"
         for check_id in (
@@ -244,6 +252,7 @@ def test_not_applicable_remains_ready_in_strict_mode(tmp_path: Path):
     )
     assert report.ready is True
     assert report.llm_mode == "skip"
+    assert report.degraded is False
     assert _by_id(report, "llm.model").code == "not_applicable"
     assert provider.probed == []
 
@@ -329,6 +338,7 @@ def test_missing_primary_credentials_map_to_optional_or_strict(
         credential_resolver=missing,
     )
     assert (report.llm_mode, report.ready) == (mode, ready)
+    assert report.degraded is (not strict)
     check = _by_id(report, "llm.credentials")
     assert (check.code, check.status) == ("credential_missing", status)
     assert report.prepared_route is None
@@ -341,6 +351,7 @@ def test_model_unavailable_rejects_parse_and_preserves_suggestions(tmp_path: Pat
     check = _by_id(report, "llm.model")
     assert report.llm_mode == "skip"
     assert report.ready is True
+    assert report.degraded is True
     assert (check.status, check.code) == ("warn", "model_unavailable")
     assert check.suggestions == ("suggested-model",)
     assert report.prepared_route is None

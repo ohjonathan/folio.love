@@ -10,7 +10,12 @@ from unittest.mock import MagicMock, patch
 from click.testing import CliRunner
 
 from folio.cli import cli
-from folio.preflight import CHECK_IDS, PreflightCheck, PreflightReport
+from folio.preflight import (
+    CHECK_IDS,
+    LLM_CHECK_IDS,
+    PreflightCheck,
+    PreflightReport,
+)
 
 
 def _check(
@@ -36,7 +41,7 @@ def _report(
     failing_code: str = "model_unavailable",
 ) -> PreflightReport:
     checks = []
-    for index, check_id in enumerate(CHECK_IDS):
+    for check_id in CHECK_IDS:
         if check_id == failing_id:
             checks.append(
                 _check(
@@ -46,7 +51,7 @@ def _report(
                     message="Configured readiness failed.",
                 )
             )
-        elif mode == "skip" and index >= 7 and failing_id is None:
+        elif mode == "skip" and check_id in LLM_CHECK_IDS and failing_id is None:
             checks.append(
                 _check(
                     check_id,
@@ -55,7 +60,7 @@ def _report(
                     message="LLM analysis is not applicable.",
                 )
             )
-        elif not ready and index >= 7 and failing_id != check_id:
+        elif not ready and check_id in LLM_CHECK_IDS and failing_id != check_id:
             checks.append(
                 _check(
                     check_id,
@@ -92,8 +97,15 @@ def test_doctor_json_is_only_the_stable_envelope(tmp_path: Path):
 
     assert result.exit_code == 0
     payload = json.loads(result.output)
-    assert list(payload) == ["schema_version", "ready", "llm_mode", "checks"]
+    assert list(payload) == [
+        "schema_version",
+        "ready",
+        "degraded",
+        "llm_mode",
+        "checks",
+    ]
     assert payload["schema_version"] == "1.0"
+    assert payload["degraded"] is False
     assert [item["id"] for item in payload["checks"]] == list(CHECK_IDS)
     assert "Ready:" not in result.output
 
@@ -128,6 +140,35 @@ def test_doctor_optional_llm_failure_labels_policy_ready_as_degraded(tmp_path: P
         "Ready under current policy: yes | LLM mode: skip (degraded)"
         in result.output
     )
+
+
+def test_report_degraded_envelope_distinguishes_skip_reason_and_other_modes():
+    cases = (
+        (_report("skip", ready=True), False),
+        (
+            _report(
+                "skip",
+                ready=True,
+                failing_id="llm.gateway",
+                failing_code="gateway_missing",
+            ),
+            True,
+        ),
+        (
+            _report(
+                "fail",
+                ready=False,
+                failing_id="llm.gateway",
+                failing_code="gateway_missing",
+            ),
+            False,
+        ),
+        (_report("run", ready=True), False),
+    )
+
+    for report, expected in cases:
+        assert report.degraded is expected
+        assert report.to_dict()["degraded"] is expected
 
 
 def test_doctor_directory_pattern_is_discovered_once(tmp_path: Path):

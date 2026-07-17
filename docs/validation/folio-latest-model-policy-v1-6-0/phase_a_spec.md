@@ -3,11 +3,11 @@ id: folio-latest-model-policy-v1-6-0-spec
 deliverable_id: folio-latest-model-policy-v1-6-0
 role: spec-author
 family: gpt
-version: 1.3
+version: 1.4
 status: draft-for-review
 ---
 
-# Spec v1.3 — Folio v1.6.0 model policy, setup, and preflight
+# Spec v1.4 — Folio v1.6.0 model policy, setup, and preflight
 
 ## 1. Overview
 
@@ -36,8 +36,8 @@ review before merge or release.
 
 - [ ] Change the package/runtime version to `1.6.0` and the base dependency to
   `markitdown[pptx]>=0.1`.
-- [ ] Add a centralized, dated model-policy registry. As of 2026-07-15 the
-  setup defaults are Anthropic `claude-sonnet-4-6`, OpenAI
+- [ ] Add a centralized, dated model-policy registry. As of 2026-07-16 the
+  setup defaults are Anthropic `claude-sonnet-5`, OpenAI
   `gpt-5.6-terra`, and Google `gemini-3.5-flash`.
 - [ ] Preserve every explicitly configured model ID byte-for-byte. Never
   substitute a suggestion or silently resolve a dynamic alias.
@@ -108,8 +108,9 @@ is an input result and performs no LLM probe.
 
 ### 3.2 Provider dependencies and bounds
 
-The existing Anthropic base dependency remains. OpenAI and Google remain in the
-`llm` extra. A configured provider whose SDK is absent is ordinary LLM
+The Anthropic base dependency requires `anthropic>=0.114.0`, the first SDK
+release with explicit Sonnet 5 support. OpenAI and Google remain in the `llm`
+extra. A configured provider whose SDK is absent is ordinary LLM
 unavailability: `skip` by default or `fail` with `--require-llm`.
 
 Each selected route profile is frozen once. Its model check uses a five-second
@@ -138,12 +139,13 @@ Suggestions never alter the configured ID.
 
 CREATE `folio/llm/model_policy.py` as the single source for:
 
-- policy version `2026-07-16.1`;
+- policy version `2026-07-16.2`;
 - provider-specific setup defaults;
 - configured-model semantic class `stable`, `dynamic_alias`, or
   `explicit_unknown`;
 - dated lifecycle warnings, including retired
-  `claude-sonnet-4-20250514` -> `claude-sonnet-4-6`, retired
+  `claude-sonnet-4-20250514` -> effective Folio migration target
+  `claude-sonnet-5`, retired
   `claude-opus-4-20250514` -> `claude-opus-4-8`, and deprecated
   `claude-opus-4-1-20250805` -> `claude-opus-4-8` ahead of its
   2026-08-05 retirement;
@@ -153,10 +155,19 @@ CREATE `folio/llm/model_policy.py` as the single source for:
 `folio/pipeline/diagram_extraction.py` use the centralized Anthropic default
 instead of duplicating the retired ID. Explicit configured IDs remain verbatim.
 Google IDs ending exactly in `-latest` are dynamic aliases only when the user
-configured them. Anthropic 4.6 dateless IDs are pinned releases, not aliases;
-known retired or deprecated IDs are never classified as stable and are omitted
-from provider suggestions. For OpenAI, setup uses `gpt-5.6-terra`; the policy
-does not invent a generic latest convention.
+configured them. Anthropic's direct retirement table points Sonnet 4 to 4.6;
+the dated Folio policy deliberately chains that hop to Anthropic's current
+Sonnet 5 migration target. Exact curated dateless IDs are pinned releases, not
+aliases; suffix-like private IDs are not inferred stable. Known retired or
+deprecated IDs are never classified as stable and are omitted from provider
+suggestions. For OpenAI, setup uses `gpt-5.6-terra`; the policy does not invent
+a generic latest convention.
+
+Anthropic Messages requests omit `temperature` only for the dated exact public
+model set whose API contract rejects non-default sampling parameters. Private
+gateway IDs and explicit 4.6 IDs retain the previous request shape.
+Responses concatenate only visible `text` blocks in order; thinking,
+redacted-thinking, and refusal blocks are never returned as analysis text.
 
 Existing cache identities continue to include provider and configured model.
 For `dynamic_alias`, conversion forces cross-run cache misses because the same
@@ -180,7 +191,8 @@ mutation. A full-line comment begins only when the first non-whitespace byte is
 the environment-name pattern exactly; the entire remainder is the literal value
 with no trimming, comment removal, quote handling, escape processing, or
 unquoting. Thus spaces, `#`, quotes, backslashes, and additional `=` bytes round
-trip exactly. Newline, carriage-return, and NUL bytes are rejected by setup.
+trip exactly. NUL and every record terminator recognized by `str.splitlines`
+(CR, LF, VT, FF, FS, GS, RS, NEL, LS, and PS) are rejected by setup.
 Only names referenced by the selected primary/fallback profiles are retained.
 Selected duplicate names, malformed selected records, symlinked env files, and
 non-regular files are rejected safely.
@@ -277,7 +289,9 @@ A six-file batch invokes the service once. Each unique selected route profile
 is probed at most once; retries reuse the same report and prepared route.
 
 `PreflightReport.to_dict()` has the stable public envelope keys
-`schema_version`, `ready`, `llm_mode`, and `checks`; `checks` always contains
+`schema_version`, `ready`, `degraded`, `llm_mode`, and `checks`; `degraded` is
+true only when applicable LLM work is skipped under graceful default policy,
+and `checks` always contains
 all twelve records in the fixed order above. One representative check record,
 excerpted from that mandatory array, is:
 
@@ -386,9 +400,10 @@ configuration errors; setup does not silently repair or redirect them.
 Setup chooses an existing profile's provider/model when present, otherwise the
 provider option or Anthropic plus the default from the dated policy registry.
 It validates profile/provider/model/base URL in memory, prompts for the API key
-through Click hidden input, and offers no API-key option. Newline, carriage
-return, or NUL secret/URL input is rejected. Unless skipped, the model preflight
-must be `available`.
+through Click hidden input, and offers no API-key option. NUL and every env
+record terminator accepted by the reader are rejected in secret/URL input and
+again at the env upsert boundary. Unless skipped, the model preflight must be
+`available`.
 
 Option and merge behavior is deterministic:
 
@@ -409,6 +424,12 @@ routes, env assignments, and gitignore rules. It creates/updates one profile,
 ensures a default route exists, sets `env_file: .folio.env`, and stores only
 environment-variable names in YAML. A supplied gateway value is written under
 the provider's `*_BASE_URL` name in the env file.
+
+The updater recognizes the reader's complete record-terminator set, so replacing
+a selected assignment cannot graft a stale tail onto the new value. It may
+collapse only duplicate selected assignments separated exclusively by extended
+non-CR/LF terminators—the exact corruption shape admitted by the former writer.
+Ordinary duplicate records remain fatal and unrelated records are preserved.
 
 Gitignore enforcement is semantic, not a textual substring check. Setup ensures
 the final effective rule for the config-directory secret is anchored
@@ -436,7 +457,8 @@ previous env file intact and removes every temp file.
 
 ### 4.8 Packaging and audit documentation
 
-MODIFY `pyproject.toml` and `folio/__init__.py`; CREATE
+MODIFY `pyproject.toml` and `folio/__init__.py`; require both
+`markitdown[pptx]>=0.1` and `anthropic>=0.114.0`; CREATE
 `tests/validation/verify_v1_6_plain_install_pptx.sh`. The smoke script builds to
 a temporary directory, creates a fresh virtual environment, installs only the
 wheel, runs outside the repository with `PYTHONPATH` cleared, creates a real
@@ -466,15 +488,18 @@ All questions are resolved for Phase B:
 ### 6.1 Unit and contract tests
 
 - `tests/test_model_policy.py`: provider defaults, Anthropic retirement,
-  explicit-ID preservation, Google dynamic aliases, policy version, advisory
-  suggestions, and no substitution.
+  effective current migration targets, exact stable IDs, explicit-ID
+  preservation, Google dynamic aliases, policy version, advisory suggestions,
+  and no substitution.
 - `tests/test_config.py`: relative env path, selected-name loading, env-name
   validation, symlink/non-regular refusal, inert grammar, no environment
-  mutation, presence-based complete cohorts, and independent fallbacks.
+  mutation, presence-based complete cohorts, independent fallbacks, complete
+  record-terminator semantics, and a representative v1.5 configuration load.
 - `tests/test_llm_providers.py`: structured outcomes for all providers; five
   second/no-retry bounds; one retrieve/list and 20-record cap; <=3 suggestions;
   valid custom HTTP(S); missing/blank/unsafe gateway failure before SDK
-  construction; sanitized errors/repr; exact model preservation.
+  construction; sanitized errors/repr; exact model preservation; and
+  request-shape compatibility for current Anthropic models.
 - `tests/test_preflight.py`: source matrix, stable check order/status/reasons,
   `run|skip|fail`, optional/strict mapping, prepared route redaction, disabled
   fallbacks, no-source behavior, and zero provider calls after rejection.
@@ -486,10 +511,12 @@ All questions are resolved for Phase B:
   gitignore-first behavior, tracked and intent-to-add env refusal, late
   gitignore-negation repair, atomic failure cleanup, idempotence, 0600 create
   and update, deterministic omitted-profile selection, and no secret in
-  output/errors/repr. A sentinel integration case writes values containing
+  output/errors/repr; complete terminator rejection and legacy-tail repair. A
+  sentinel integration case writes values containing
   spaces, `#`, quotes, backslashes, and additional `=` through setup, then
   loads them through the config/cohort resolver and compares exact bytes.
-- `tests/test_packaging.py`: version and exact base dependency metadata.
+- `tests/test_packaging.py`: version and exact PPTX/Anthropic base dependency
+  metadata.
 
 ### 6.2 Integration tests
 
@@ -500,6 +527,8 @@ All questions are resolved for Phase B:
   probes at most once; retry reuses the report; empty/duplicate-only batches do
   not probe; local failure creates no output; optional skip creates six
   degraded outputs and zero analysis calls.
+- `tests/test_pipeline_integration.py`: PDF-only batch behavior isolates command
+  preflight so the unit contract does not depend on host Poppler installation.
 - `tests/test_converter_integration.py`: fail before output; skip executes no
   Pass 1/diagram/Pass 2 calls or caches; flagged degraded note and metadata;
   run reuses prepared clients; dynamic alias misses cache.

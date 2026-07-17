@@ -463,11 +463,7 @@ def _preflight_task_for_sources(sources: list[Path] | None) -> str:
 
 
 def _render_preflight_text(report, *, no_source: bool) -> None:
-    degraded = (
-        " (degraded)"
-        if report.llm_mode == "skip" and not _llm_not_applicable(report)
-        else ""
-    )
+    degraded = " (degraded)" if report.degraded else ""
     click.echo(
         "Ready under current policy: "
         f"{'yes' if report.ready else 'no'} | "
@@ -510,20 +506,15 @@ def _render_preflight_text(report, *, no_source: bool) -> None:
         )
 
 
-def _llm_not_applicable(report) -> bool:
-    """Return whether every LLM/policy check is explicitly inapplicable."""
-    return all(
-        getattr(check, "code", None) == "not_applicable"
-        for check in report.checks[7:]
-    )
-
-
 def _first_local_failure(report):
+    from .preflight import LOCAL_CHECK_IDS
+
     return next(
         (
             check
-            for check in report.checks[:7]
-            if getattr(check, "status", None) == "fail"
+            for check in report.checks
+            if check.id in LOCAL_CHECK_IDS
+            and getattr(check, "status", None) == "fail"
         ),
         None,
     )
@@ -573,7 +564,7 @@ def _run_command_preflight(
             )
         raise SystemExit(1)
 
-    if report.llm_mode == "skip" and not _llm_not_applicable(report):
+    if report.degraded:
         click.echo("WARN")
         click.echo(
             "LLM analysis was skipped. Source capture continues, and the saved output "

@@ -9,6 +9,10 @@ generated_by: codex
 
 # Tier 1 v1.6.0 Claude falsification follow-up session log
 
+> **Historical-session notice (2026-07-16):** These commands and decisions are
+> preserved exactly as the first follow-up run. The later consolidated review
+> supersedes its Sonnet-policy adjudication and final readiness conclusion.
+
 **Run date:** 2026-07-16
 **Operator:** Codex desktop task, supervised by Jonathan Oh
 **Workspace:** `/Users/jonathanoh/Developer/folio.love`

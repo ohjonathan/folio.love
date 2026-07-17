@@ -11,6 +11,13 @@ canonical_p3_evidence: false
 
 # Claude falsification follow-up for PR #88
 
+> **Superseded adjudication notice (2026-07-16):** Claude's later consolidated
+> comment `issuecomment-4998300561` falsified this follow-up's decision to keep
+> 4.6 as Folio's current default and exposed two env-writer defects. The direct
+> vendor retirement-table hop documented below remains accurate, but the
+> current Folio policy deliberately chains it to Sonnet 5. See
+> `consolidated_falsification_followup.md` for the current closure record.
+
 **Review:** `pullrequestreview-4714438046`
 **Run date:** 2026-07-16
 **Unresolved threads inspected:** 3
@@ -88,3 +95,12 @@ passed all 20 checks, including full tests, clean-wheel PPTX extraction, scope,
 secret hygiene, cardinality, and lifecycle-artifact prerequisites. GitHub CI on
 code-bearing commit `7161eed` also passed both Actions jobs: Python 3.10 and
 Python 3.13. The PR remains draft for maintainer review.
+
+## Consolidated-review correction
+
+This first follow-up is retained rather than rewritten because it is evidence
+of the exact provider-limited adjudication the external review later broke.
+Its Sonnet-default rejection and implied code-readiness conclusion are no
+longer current. Policy `2026-07-16.2`, request-shape/SDK compatibility, complete
+env-record terminator handling, explicit doctor JSON degradation, v1.5 config
+coverage, PDF test isolation, and the new validation quartet supersede them.

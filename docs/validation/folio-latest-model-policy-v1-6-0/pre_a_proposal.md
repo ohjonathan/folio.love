@@ -9,6 +9,11 @@ status: proposed
 
 # Folio v1.6.0 readiness, setup, and model-policy proposal
 
+> **Historical baseline notice (2026-07-16):** This proposal preserves the
+> original 2026-07-15 decision record. Spec v1.4 and the consolidated PR #88
+> falsification follow-up supersede its Anthropic default and doctor-envelope
+> details with Sonnet 5 and an explicit `degraded` field.
+
 ## Recommendation
 
 Ship the issue #82 work as one v1.6.0 reliability design. Folio should use a
