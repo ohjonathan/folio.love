@@ -1,0 +1,333 @@
+{
+ "_note": "Sanitized aliased extract of a REAL Folio corpus for demand-validation method testing. Contains only opaque aliases (E##/C##/D####) and structural attributes; no real ids, titles, relations, names, or client identifiers; the corpus itself is never committed. SCOPE: `aggregate` reports FULL-CORPUS counts (575 nodes; 11 populated relation edges = 10 impacts + 1 supersedes, of which `unresolved_targets` point outside the resolvable node set). `nodes`/`edges` are the RESOLVED, scenario-relevant SUBSET actually exercised by the validator (16 nodes; 10 edges = 9 resolved impacts + 1 supersedes); the 1 corpus impacts edge with an unresolved target is intentionally omitted here. Reconciliation: len(edges) == sum(aggregate.edges_by_relation) - aggregate.unresolved_targets == 10; the validator asserts this cross-check.",
+ "aggregate": {
+  "clients": [
+   "C01",
+   "C02",
+   "C03",
+   "C04",
+   "C05"
+  ],
+  "dependency_edges_depends_on_plus_draws_from": 0,
+  "digest_documents": 0,
+  "documents_total": 575,
+  "duplicate_title_groups": 6,
+  "edges_by_relation": {
+   "impacts": 10,
+   "supersedes": 1
+  },
+  "corpus_edges_total": 11,
+  "unresolved_targets": 1,
+  "edges_in_fixture_resolved_subset": 10,
+  "engagements": [
+   "E01",
+   "E02"
+  ],
+  "flagged_documents": 116,
+  "review_status": {
+   "clean": 28,
+   "flagged": 116
+  },
+  "types": {
+   "correspondence": 3,
+   "diagram": 212,
+   "entity": 219,
+   "evidence": 16,
+   "interaction": 125
+  }
+ },
+ "clients": [
+  "C01",
+  "C02",
+  "C03",
+  "C04",
+  "C05"
+ ],
+ "edges": [
+  [
+   "D0217",
+   "supersedes",
+   "D0216"
+  ],
+  [
+   "D0238",
+   "impacts",
+   "D0239"
+  ],
+  [
+   "D0240",
+   "impacts",
+   "D0216"
+  ],
+  [
+   "D0240",
+   "impacts",
+   "D0217"
+  ],
+  [
+   "D0243",
+   "impacts",
+   "D0250"
+  ],
+  [
+   "D0243",
+   "impacts",
+   "D0254"
+  ],
+  [
+   "D0250",
+   "impacts",
+   "D0254"
+  ],
+  [
+   "D0254",
+   "impacts",
+   "D0256"
+  ],
+  [
+   "D0283",
+   "impacts",
+   "D0514"
+  ],
+  [
+   "D0514",
+   "impacts",
+   "D0283"
+  ]
+ ],
+ "engagements": [
+  "E01",
+  "E02"
+ ],
+ "nodes": {
+  "D0214": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.59,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "research",
+   "title_group": null,
+   "type": "evidence"
+  },
+  "D0215": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.88,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "research",
+   "title_group": null,
+   "type": "evidence"
+  },
+  "D0216": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.59,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "research",
+   "title_group": null,
+   "type": "evidence"
+  },
+  "D0217": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.59,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "research",
+   "title_group": null,
+   "type": "evidence"
+  },
+  "D0238": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.93,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "internal_sync",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0239": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.88,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "internal_sync",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0240": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.88,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "internal_sync",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0243": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.82,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "internal_sync",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0250": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.91,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "internal_sync",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0254": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.86,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "internal_sync",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0256": {
+   "client": "C02",
+   "engagement": "E01",
+   "extraction_confidence": 0.95,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "internal_sync",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0283": {
+   "client": "",
+   "engagement": "",
+   "extraction_confidence": 1.0,
+   "is_digest": false,
+   "review_status": "clean",
+   "subtype": "email_thread",
+   "title_group": null,
+   "type": "correspondence"
+  },
+  "D0504": {
+   "client": "",
+   "engagement": "",
+   "extraction_confidence": 0.59,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "research",
+   "title_group": "TG01",
+   "type": "evidence"
+  },
+  "D0514": {
+   "client": "C03",
+   "engagement": "E01",
+   "extraction_confidence": 0.95,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "client_meeting",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0535": {
+   "client": "C03",
+   "engagement": "E01",
+   "extraction_confidence": 0.82,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "internal_sync",
+   "title_group": null,
+   "type": "interaction"
+  },
+  "D0572": {
+   "client": "C05",
+   "engagement": "E02",
+   "extraction_confidence": 0.59,
+   "is_digest": false,
+   "review_status": "flagged",
+   "subtype": "research",
+   "title_group": "TG01",
+   "type": "evidence"
+  }
+ },
+ "seeds": {
+  "active_engagement": "E01",
+  "ambiguous_title_group": [
+   "D0504",
+   "D0572"
+  ],
+  "clients": [
+   "C01",
+   "C02",
+   "C03",
+   "C04",
+   "C05"
+  ],
+  "engagements": [
+   "E01",
+   "E02"
+  ],
+  "flagged_inscope": "D0214",
+  "impacts_edges": [
+   [
+    "D0238",
+    "D0239"
+   ],
+   [
+    "D0240",
+    "D0216"
+   ],
+   [
+    "D0240",
+    "D0217"
+   ],
+   [
+    "D0243",
+    "D0250"
+   ],
+   [
+    "D0243",
+    "D0254"
+   ],
+   [
+    "D0250",
+    "D0254"
+   ],
+   [
+    "D0254",
+    "D0256"
+   ],
+   [
+    "D0283",
+    "D0514"
+   ],
+   [
+    "D0514",
+    "D0283"
+   ]
+  ],
+  "inscope_pair": [
+   "D0214",
+   "D0215"
+  ],
+  "supersedes_edge": [
+   "D0217",
+   "D0216"
+  ],
+  "xeng_pair": [
+   "D0214",
+   "D0572"
+  ]
+ }
+}
