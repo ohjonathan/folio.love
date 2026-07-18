@@ -1,6 +1,7 @@
 """Tests for frontmatter generation: v2 schema completeness."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -21,6 +22,15 @@ from folio.pipeline.interaction_analysis import (
     InteractionQuote,
 )
 from folio.tracking.versions import ChangeSet, VersionInfo
+
+
+@pytest.fixture(autouse=True)
+def _command_preflight_for_cli_forwarding(monkeypatch):
+    report = SimpleNamespace(ready=True, llm_mode="run", checks=())
+    monkeypatch.setattr(
+        "folio.cli._run_command_preflight",
+        MagicMock(return_value=report),
+    )
 
 
 def _make_version_info(**overrides):
@@ -273,7 +283,7 @@ class TestCLIOptionParsing:
 
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path("deck.pptx").touch()
+            Path("deck.pptx").write_bytes(b"non-empty")
             result = runner.invoke(cli, ["convert", "deck.pptx", "--industry", "retail,ecommerce"])
 
         assert result.exit_code == 0, result.output
@@ -295,7 +305,7 @@ class TestCLIOptionParsing:
 
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path("deck.pptx").touch()
+            Path("deck.pptx").write_bytes(b"non-empty")
             result = runner.invoke(cli, ["convert", "deck.pptx", "--tags", "market-sizing,custom"])
 
         assert result.exit_code == 0, result.output
@@ -317,7 +327,7 @@ class TestCLIOptionParsing:
 
         runner = CliRunner()
         with runner.isolated_filesystem():
-            Path("deck.pptx").touch()
+            Path("deck.pptx").write_bytes(b"non-empty")
             result = runner.invoke(cli, ["convert", "deck.pptx", "--subtype", "data_extract"])
 
         assert result.exit_code == 0, result.output

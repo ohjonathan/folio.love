@@ -33,6 +33,7 @@ def _mock_anthropic_response(text: str):
     """Create a mock Anthropic API response."""
     mock_response = MagicMock()
     mock_content = MagicMock()
+    mock_content.type = "text"
     mock_content.text = text
     mock_response.content = [mock_content]
     mock_response.stop_reason = "end_turn"
@@ -843,6 +844,7 @@ class TestTruncatedResponseIntegration:
 
         mock_response = MagicMock()
         mock_content = MagicMock()
+        mock_content.type = "text"
         mock_content.text = "Slide Type: data\nFramework: none"
         mock_response.content = [mock_content]
         mock_response.stop_reason = "max_tokens"
@@ -888,6 +890,7 @@ class TestTruncatedResponseIntegration:
 
         mock_response = MagicMock()
         mock_content = MagicMock()
+        mock_content.type = "text"
         mock_content.text = "Evidence:\n- Claim: partial"
         mock_response.content = [mock_content]
         mock_response.stop_reason = "max_tokens"
@@ -938,7 +941,8 @@ class TestBatchBehavior:
         mock_result.deck_id = "test"
         mock_result.cache_stats = None
 
-        with patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
              patch("folio.converter.FolioConverter.convert", return_value=mock_result):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])
@@ -974,7 +978,8 @@ class TestBatchBehavior:
                 raise NormalizationError("PowerPoint conversion failed: error number -9074")
             return mock_result
 
-        with patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
              patch("folio.converter.FolioConverter.convert", side_effect=mock_convert):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])
@@ -994,7 +999,8 @@ class TestBatchBehavior:
         def mock_convert(**kwargs):
             raise NormalizationError("PowerPoint conversion failed: error number -9074")
 
-        with patch("folio.cli._restart_powerpoint"), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint"), \
              patch("folio.converter.FolioConverter.convert", side_effect=mock_convert):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])
@@ -1023,7 +1029,8 @@ class TestBatchBehavior:
         mock_result.deck_id = "test"
         mock_result.cache_stats = None
 
-        with patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint", side_effect=mock_restart), \
              patch("folio.converter.FolioConverter.convert", return_value=mock_result):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pdf"])
@@ -1140,7 +1147,8 @@ class TestBatchBehavior:
         def mock_convert(**kwargs):
             raise NormalizationError("unknown error")
 
-        with patch("folio.cli._restart_powerpoint"), \
+        with patch("folio.cli._run_command_preflight", return_value=None), \
+             patch("folio.cli._restart_powerpoint"), \
              patch("folio.converter.FolioConverter.convert", side_effect=mock_convert):
             runner = CliRunner()
             result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])

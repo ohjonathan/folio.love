@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from unittest.mock import patch
 
+from folio.llm.types import ProviderOutput
 from folio.pipeline.entity_resolution import (
     _PendingCreation,
     _persist_pending_creations,
@@ -50,6 +51,40 @@ def _write_registry_data(tmp_path: Path, data: dict) -> Path:
 
 
 class TestEntityResolution:
+    def test_prepared_soft_match_client_is_reused(self, tmp_path):
+        class _PreparedProvider:
+            provider_name = "prepared"
+            endpoint_name = "chat_completions"
+
+            def create_client(self, **_kwargs):
+                raise AssertionError("must reuse prepared client")
+
+        path = _make_registry(
+            tmp_path,
+            [EntityEntry(canonical_name="Alice Chen", type="person", source="import")],
+        )
+
+        with (
+            patch(
+                "folio.pipeline.entity_resolution.get_provider",
+                side_effect=AssertionError("must not resolve prepared provider"),
+            ),
+            patch(
+                "folio.pipeline.entity_resolution.execute_with_retry",
+                return_value=ProviderOutput(raw_text='{"match":"Alice Chen"}'),
+            ),
+        ):
+            result = resolve_interaction_entities(
+                entities_path=path,
+                extracted_entities=_entities(people=["A. Chen"]),
+                source_text="A. Chen presented the plan.",
+                provider_name="prepared",
+                model="prepared-model",
+                provider_client=(_PreparedProvider(), object()),
+            )
+
+        assert result.created_entities[0].proposed_match == "alice_chen"
+
     def test_resolve_exact_match(self, tmp_path):
         path = _make_registry(
             tmp_path,

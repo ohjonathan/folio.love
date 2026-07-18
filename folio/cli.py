@@ -3,8 +3,8 @@
 import hashlib
 import json
 import logging
-import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -370,8 +370,17 @@ def cli(ctx, verbose: bool, config: Optional[str]):
 
     config_path = Path(config) if config else None
     ctx.ensure_object(dict)
+    ctx.obj["verbose"] = verbose
+    ctx.obj["config_path"] = config_path
     if "config" not in ctx.obj:
-        ctx.obj["config"] = FolioConfig.load(config_path)
+        try:
+            ctx.obj["config"] = FolioConfig.load(config_path)
+        except Exception as exc:
+            if ctx.invoked_subcommand in {"doctor", "setup"}:
+                ctx.obj["config"] = None
+                ctx.obj["config_error"] = exc
+            else:
+                raise
 
 
 def _echo_retry_candidates(candidates, source_name: str) -> None:
@@ -381,6 +390,256 @@ def _echo_retry_candidates(candidates, source_name: str) -> None:
     if summary:
         click.echo("")
         click.echo(summary)
+
+
+@cli.command()
+@click.argument(
+    "source_or_directory",
+    required=False,
+    type=click.Path(path_type=Path),
+)
+@click.option("--pattern", default="*.pptx", show_default=True, help="Directory glob pattern.")
+@click.option("--llm-profile", default=None, help="Override the selected LLM profile.")
+@click.option("--require-llm", is_flag=True, default=False,
+              help="Treat an unavailable applicable LLM route as fatal.")
+@click.option("--json", "json_output", is_flag=True, default=False,
+              help="Emit only the stable 1.0 JSON envelope.")
+@click.pass_context
+def doctor(
+    ctx,
+    source_or_directory: Path | None,
+    pattern: str,
+    llm_profile: str | None,
+    require_llm: bool,
+    json_output: bool,
+):
+    """Check configuration and workflow readiness without creating output."""
+    from .preflight import run_preflight
+
+    sources = _discover_doctor_sources(source_or_directory, pattern)
+    task = _preflight_task_for_sources(sources)
+    report = run_preflight(
+        sources,
+        config=ctx.obj.get("config"),
+        task=task,
+        llm_profile=llm_profile,
+        require_llm=require_llm,
+        config_error=ctx.obj.get("config_error"),
+    )
+
+    if json_output:
+        click.echo(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        _render_preflight_text(report, no_source=source_or_directory is None)
+        if not report.ready and _first_local_failure(report) is None:
+            click.echo(
+                "LLM readiness is required, but the configured route is unavailable. "
+                "No output was created.",
+                err=True,
+            )
+    if not report.ready:
+        ctx.exit(1)
+
+
+def _discover_doctor_sources(
+    source_or_directory: Path | None,
+    pattern: str,
+) -> list[Path] | None:
+    if source_or_directory is None:
+        return None
+    source = Path(source_or_directory)
+    if source.is_dir():
+        return sorted(path for path in source.glob(pattern) if path.is_file())
+    return [source]
+
+
+def _preflight_task_for_sources(sources: list[Path] | None) -> str:
+    if sources and all(
+        path.suffix.lower() in {".txt", ".md", ".vtt", ".srt", ".eml"}
+        for path in sources
+    ):
+        return "ingest"
+    return "convert"
+
+
+def _render_preflight_text(report, *, no_source: bool) -> None:
+    degraded = " (degraded)" if report.degraded else ""
+    click.echo(
+        "Ready under current policy: "
+        f"{'yes' if report.ready else 'no'} | "
+        f"LLM mode: {report.llm_mode}{degraded}"
+    )
+    workflow_labels = {
+        "config.structure": "all workflows",
+        "source.selection": "source-specific readiness",
+        "extract.pptx": "PPTX conversion",
+        "extract.pdf": "PDF and legacy PPT conversion",
+        "extract.docx": "DOCX conversion",
+        "dependency.poppler": "PPTX, PPT, and PDF conversion",
+        "renderer.office": "PPTX and PPT conversion",
+        "llm.credentials": "deck/PDF conversion and transcript ingest",
+        "llm.gateway": "deck/PDF conversion and transcript ingest",
+        "llm.model": "deck/PDF conversion and transcript ingest",
+        "llm.fallbacks": "deck/PDF conversion and transcript ingest",
+        "model.policy": "conversion, ingest, and setup",
+    }
+    for check in report.checks:
+        workflow = (
+            f" [workflows: {workflow_labels[check.id]}]" if no_source else ""
+        )
+        click.echo(
+            f"{check.status.upper()} {check.id}{workflow}: {check.message}"
+        )
+        for remediation in check.remediations:
+            message = (
+                remediation.get("message", "")
+                if isinstance(remediation, dict)
+                else getattr(remediation, "message", "")
+            )
+            if message:
+                click.echo(f"  → {message}")
+        if check.suggestions:
+            click.echo(f"  Suggestions: {', '.join(check.suggestions)}")
+    if no_source:
+        click.echo(
+            "Run folio doctor SOURCE_OR_DIRECTORY for an exact source-specific decision."
+        )
+
+
+def _first_local_failure(report):
+    from .preflight import LOCAL_CHECK_IDS
+
+    return next(
+        (
+            check
+            for check in report.checks
+            if check.id in LOCAL_CHECK_IDS
+            and getattr(check, "status", None) == "fail"
+        ),
+        None,
+    )
+
+
+def _echo_legacy_ppt_warning(sources: list[Path]) -> None:
+    if not any(path.suffix.lower() == ".ppt" for path in sources):
+        return
+    click.echo("WARN")
+    click.echo(
+        "Legacy .ppt text is extracted from a rendered PDF and may have lower "
+        "fidelity than native .pptx extraction."
+    )
+
+
+def _run_command_preflight(
+    config: FolioConfig,
+    sources: list[Path],
+    *,
+    task: str,
+    llm_profile: str | None,
+    require_llm: bool,
+):
+    """Run one command-scoped readiness decision and render high-impact copy."""
+    from .preflight import run_preflight
+
+    report = run_preflight(
+        sources,
+        config=config,
+        task=task,
+        llm_profile=llm_profile,
+        require_llm=require_llm,
+    )
+    if not report.ready:
+        click.echo("FAIL", err=True)
+        local_failure = _first_local_failure(report)
+        if local_failure is not None:
+            click.echo(
+                f"{local_failure.message} No output was created.",
+                err=True,
+            )
+        else:
+            click.echo(
+                "LLM readiness is required, but the configured route is unavailable. "
+                "No output was created.",
+                err=True,
+            )
+        raise SystemExit(1)
+
+    if report.degraded:
+        click.echo("WARN")
+        click.echo(
+            "LLM analysis was skipped. Source capture continues, and the saved output "
+            "is flagged for review."
+        )
+    return report
+
+
+@cli.group()
+def setup():
+    """Configure Folio safely."""
+
+
+@setup.command("llm")
+@click.option("--profile", default=None, help="Profile name to create or update.")
+@click.option(
+    "--provider",
+    type=click.Choice(["anthropic", "openai", "google"]),
+    default=None,
+    help="LLM provider.",
+)
+@click.option("--model", default=None, help="Exact model ID; never substituted automatically.")
+@click.option("--base-url", default=None, help="Explicit enterprise gateway URL.")
+@click.option(
+    "--skip-network-check",
+    is_flag=True,
+    default=False,
+    help="Write configuration without validating the model over the network.",
+)
+@click.pass_context
+def setup_llm_command(
+    ctx,
+    profile: str | None,
+    provider: str | None,
+    model: str | None,
+    base_url: str | None,
+    skip_network_check: bool,
+):
+    """Create or update one LLM profile using hidden API-key input."""
+    from .setup import SetupError, apply_setup, prepare_setup
+
+    config = ctx.obj.get("config")
+    config_path = ctx.obj.get("config_path")
+    if config_path is None and config is not None:
+        config_path = getattr(config, "config_path", None)
+    config_path = Path(config_path or "folio.yaml")
+
+    try:
+        plan = prepare_setup(
+            config_path,
+            profile=profile,
+            provider=provider,
+            model=model,
+            base_url=base_url,
+        )
+        secret = click.prompt("API key", hide_input=True, type=str)
+        result = apply_setup(
+            plan,
+            secret,
+            skip_network_check=skip_network_check,
+        )
+    except SetupError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    click.echo(
+        f"LLM profile {result.profile_name} configured. "
+        f"Run folio doctor --llm-profile {result.profile_name} before converting content."
+    )
+    if not result.routed:
+        click.echo(
+            f"Use --llm-profile {result.profile_name} or edit routing explicitly "
+            "to select this profile."
+        )
+    if result.network_check_skipped:
+        click.echo("WARN Model network validation was skipped.")
 
 
 @cli.command()
@@ -398,6 +657,8 @@ def _echo_retry_candidates(candidates, source_name: str) -> None:
 @click.option("--industry", default=None, help="Industry tags (comma-separated, e.g. 'retail,ecommerce').")
 @click.option("--tags", default=None, help="Manual tags to merge with auto-generated (comma-separated).")
 @click.option("--llm-profile", default=None, help="Override LLM profile (defined in folio.yaml).")
+@click.option("--require-llm", is_flag=True, default=False,
+              help="Fail before output when the applicable LLM route cannot run.")
 @click.option("--slides", default=None,
               help="Comma-separated slide numbers for diagram retry (e.g. '35,36,39'). "
                    "Requires --diagrams-only or a --retry-*-diagrams flag.")
@@ -410,7 +671,7 @@ def _echo_retry_candidates(candidates, source_name: str) -> None:
               help="Retry diagram slides whose sidecar is flagged review_required.")
 @click.pass_context
 def convert(ctx, source: str, note: str, client: str, engagement: str, target: str, passes: int, no_cache: bool,
-            subtype: str, industry: str, tags: str, llm_profile: str,
+            subtype: str, industry: str, tags: str, llm_profile: str, require_llm: bool,
             slides: str, diagrams_only: bool, retry_failed_diagrams: bool,
             retry_review_required_diagrams: bool):
     """Convert a single deck or document to Folio markdown.
@@ -428,7 +689,6 @@ def convert(ctx, source: str, note: str, client: str, engagement: str, target: s
         folio convert deck.pptx --subtype research --industry "retail,ecommerce" --tags "market-sizing"
     """
     config = ctx.obj["config"]
-    converter = FolioConverter(config)
 
     industry_list = [s.strip() for s in industry.split(",") if s.strip()] if industry else None
     tags_list = [s.strip() for s in tags.split(",") if s.strip()] if tags else None
@@ -446,6 +706,18 @@ def convert(ctx, source: str, note: str, client: str, engagement: str, target: s
         )
         sys.exit(1)
 
+    preflight_report = _run_command_preflight(
+        config,
+        [Path(source)],
+        task="convert",
+        llm_profile=llm_profile,
+        require_llm=require_llm,
+    )
+    _echo_legacy_ppt_warning([Path(source)])
+    if diagram_retry_mode and preflight_report.llm_mode == "skip":
+        return
+    converter = FolioConverter(config)
+
     try:
         if diagram_retry_mode:
             retry_result = converter.convert_diagrams(
@@ -457,6 +729,7 @@ def convert(ctx, source: str, note: str, client: str, engagement: str, target: s
                 engagement=engagement,
                 target=Path(target) if target else None,
                 llm_profile=llm_profile,
+                preflight_report=preflight_report,
             )
             click.echo(f"✓ {Path(source).name} (diagram retry)")
             if retry_result.retried_slides:
@@ -483,6 +756,7 @@ def convert(ctx, source: str, note: str, client: str, engagement: str, target: s
             industry=industry_list,
             extra_tags=tags_list,
             llm_profile=llm_profile,
+            preflight_report=preflight_report,
         )
         click.echo(f"✓ {Path(source).name}")
         unit_label = "document unit" if result.renderer_used == "document-text" else "slides"
@@ -537,6 +811,8 @@ def convert(ctx, source: str, note: str, client: str, engagement: str, target: s
 @click.option("--title", default=None, help="Override note title.")
 @click.option("--target", type=click.Path(path_type=Path), default=None, help="Override output path or directory.")
 @click.option("--llm-profile", default=None, help="Override LLM profile (defined in folio.yaml).")
+@click.option("--require-llm", is_flag=True, default=False,
+              help="Fail before output when transcript analysis cannot run.")
 @click.option("--note", "-n", default=None, help="Version note (e.g. 'Initial ingest from cleaned transcript').")
 @click.option("--as-new-entry", is_flag=True, default=False, help="Force a new email-thread entry instead of Message-ID continuation.")
 @click.pass_context
@@ -553,6 +829,7 @@ def ingest(
     title: str,
     target: Path,
     llm_profile: str,
+    require_llm: bool,
     note: str,
     as_new_entry: bool,
 ):
@@ -586,6 +863,13 @@ def ingest(
                 f"  {status}: {email_result.version} | ID: {email_result.correspondence_id} | Review: {email_result.review_status}"
             )
             return
+        preflight_report = _run_command_preflight(
+            config,
+            [source],
+            task="ingest",
+            llm_profile=llm_profile,
+            require_llm=require_llm,
+        )
         result = ingest_source(
             config,
             source_path=source,
@@ -600,6 +884,7 @@ def ingest(
             target=target,
             llm_profile=llm_profile,
             note=note,
+            preflight_report=preflight_report,
         )
     except (FileNotFoundError, CorrespondenceIngestError, IngestSubtypeMismatchError, IngestAmbiguityError, IngestError) as exc:
         click.echo(f"✗ Ingest failed: {exc}", err=True)
@@ -704,11 +989,14 @@ def watch_command(ctx, directory: Path, once: bool, dry_run: bool, quiet: bool):
 @click.option("--industry", default=None, help="Industry tags (comma-separated).")
 @click.option("--tags", default=None, help="Manual tags to merge with auto-generated (comma-separated).")
 @click.option("--llm-profile", default=None, help="Override LLM profile (defined in folio.yaml).")
+@click.option("--require-llm", is_flag=True, default=False,
+              help="Fail before output when the applicable LLM route cannot run.")
 @click.option("--dedicated-session/--no-dedicated-session", default=True,
               help="Assume dedicated PowerPoint session (enables restart automation).")
 @click.pass_context
 def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement: str, passes: int, no_cache: bool,
-          subtype: str, industry: str, tags: str, llm_profile: str, dedicated_session: bool):
+          subtype: str, industry: str, tags: str, llm_profile: str, require_llm: bool,
+          dedicated_session: bool):
     """Batch convert all matching files in a directory.
 
     Automated PPTX conversion (Tier 1):
@@ -726,7 +1014,6 @@ def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement:
     toward the Tier 1 automated conversion gate.
     """
     config = ctx.obj["config"]
-    converter = FolioConverter(config)
     dir_path = Path(directory)
 
     industry_list = [s.strip() for s in industry.split(",") if s.strip()] if industry else None
@@ -737,17 +1024,47 @@ def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement:
         click.echo(f"No files matching '{pattern}' in {directory}")
         return
 
-    # P0: Content-hash deduplication — skip duplicates and empty files
+    # Partition invalid glob entries before deduplication and the shared
+    # preflight. A broad pattern must not let one unrelated or broken entry
+    # abort conversion of otherwise healthy files.
+    supported_suffixes = PPTX_EXTENSIONS | DOCUMENT_EXTENSIONS | {".pdf"}
+    convertible_files: list[tuple[Path, int]] = []
+    non_convertible_skipped = 0
+    for f in files:
+        try:
+            file_stat = f.stat()
+        except FileNotFoundError:
+            click.echo(f"⚠ {f.name} (missing or dangling, skipped)")
+            non_convertible_skipped += 1
+            continue
+        except OSError as exc:
+            click.echo(f"⚠ {f.name} (stat error: {exc}, skipped)")
+            non_convertible_skipped += 1
+            continue
+        if not stat.S_ISREG(file_stat.st_mode):
+            click.echo(f"⚠ {f.name} (not a file, skipped)")
+            non_convertible_skipped += 1
+            continue
+        if f.suffix.lower() not in supported_suffixes:
+            suffix = f.suffix or "<none>"
+            click.echo(f"⚠ {f.name} (unsupported format '{suffix}', skipped)")
+            non_convertible_skipped += 1
+            continue
+        convertible_files.append((f, file_stat.st_size))
+
+    # P0: Content-hash deduplication — skip duplicates and empty files.
+    # A content-read failure remains per-file non-fatal after the entry has
+    # passed the stat/type/suffix checks above.
     seen_hashes: dict[str, Path] = {}  # hash -> first file
     files_to_process: list[Path] = []
     duplicates_skipped = 0
     empty_files_skipped = 0
-    for f in files:
+    for f, file_size in convertible_files:
+        if file_size == 0:
+            click.echo(f"⚠ {f.name} (empty, skipped)")
+            empty_files_skipped += 1
+            continue
         try:
-            if os.path.getsize(f) == 0:
-                click.echo(f"⚠ {f.name} (empty, skipped)")
-                empty_files_skipped += 1
-                continue
             h = _content_hash(f)
         except OSError as exc:
             click.echo(f"⚠ {f.name} (read error: {exc}, processing anyway)")
@@ -765,6 +1082,18 @@ def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement:
     is_pdf_batch = bool(files_to_process) and all(
         f.suffix.lower() == ".pdf" for f in files_to_process
     )
+
+    preflight_report = None
+    if files_to_process:
+        preflight_report = _run_command_preflight(
+            config,
+            files_to_process,
+            task="convert",
+            llm_profile=llm_profile,
+            require_llm=require_llm,
+        )
+        _echo_legacy_ppt_warning(files_to_process)
+    converter = FolioConverter(config)
 
     click.echo(f"Converting {len(files_to_process)} files...")
     if is_pdf_batch:
@@ -803,6 +1132,7 @@ def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement:
                 industry=industry_list,
                 extra_tags=tags_list,
                 llm_profile=llm_profile,
+                preflight_report=preflight_report,
             )
             duration = time.monotonic() - start
             click.echo(f"✓ {f.name} ({result.slide_count} slides, {duration:.1f}s)")
@@ -840,6 +1170,7 @@ def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement:
                         industry=industry_list,
                         extra_tags=tags_list,
                         llm_profile=llm_profile,
+                        preflight_report=preflight_report,
                     )
                     retry_duration = time.monotonic() - retry_start
                     click.echo(f"✓ {f.name} (retry succeeded, {retry_duration:.1f}s)")
@@ -887,6 +1218,7 @@ def batch(ctx, directory: str, pattern: str, note: str, client: str, engagement:
         click.echo(f"PDF mitigation (not Tier 1): {pdf_ok} succeeded, {pdf_fail} failed")
     if not pptx_outcomes and not pdf_outcomes:
         click.echo("No files processed.")
+    click.echo(f"Non-convertible entries skipped: {non_convertible_skipped}")
     click.echo(f"Duplicates skipped: {duplicates_skipped}")
     click.echo(f"Empty files skipped: {empty_files_skipped}")
 

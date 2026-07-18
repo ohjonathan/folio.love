@@ -39,6 +39,7 @@ mnt/
 # Backups
 *.bak
 .env
+/.folio.env
 tests/validation/*.env
 
 # Operator-local config

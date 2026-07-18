@@ -89,6 +89,62 @@ def _analysis_payload(*, quote: str = "We reduced downtime from twelve hours to 
 """.strip()
 
 
+def test_prepared_interaction_client_is_reused_without_provider_resolution():
+    provider = _FakeProvider(provider_name="prepared")
+    client = object()
+
+    with (
+        patch.object(provider, "create_client", side_effect=AssertionError("must reuse client")),
+        patch(
+            "folio.pipeline.interaction_analysis.get_provider",
+            side_effect=AssertionError("must not resolve provider"),
+        ),
+        patch(
+            "folio.pipeline.interaction_analysis.execute_with_retry",
+            return_value=ProviderOutput(raw_text=_analysis_payload()),
+        ),
+    ):
+        result = analyze_interaction_text(
+            "We reduced downtime from twelve hours to two hours in one quarter.",
+            "internal_sync",
+            provider_name="prepared",
+            model="prepared-model",
+            provider_client=(provider, client),
+        )
+
+    assert result.llm_status == "executed"
+    assert result.provider_name == "prepared"
+
+
+def test_prepared_interaction_fallback_client_is_reused():
+    primary = _FakeProvider(provider_name="primary")
+    fallback = _FakeProvider(provider_name="fallback")
+
+    with (
+        patch(
+            "folio.pipeline.interaction_analysis.get_provider",
+            side_effect=AssertionError("must not resolve prepared providers"),
+        ),
+        patch(
+            "folio.pipeline.interaction_analysis.execute_with_retry",
+            side_effect=[RuntimeError("primary failed"), ProviderOutput(raw_text=_analysis_payload())],
+        ),
+    ):
+        result = analyze_interaction_text(
+            "We reduced downtime from twelve hours to two hours in one quarter.",
+            "internal_sync",
+            provider_name="primary",
+            model="primary-model",
+            provider_client=(primary, object()),
+            fallback_profiles=[("fallback", "fallback-model", "", "")],
+            fallback_provider_clients=[(fallback, object(), "fallback-model", "fallback")],
+        )
+
+    assert result.llm_status == "executed"
+    assert result.provider_name == "fallback"
+    assert result.fallback_used is True
+
+
 def _payload_with_claim_timestamp(timestamp: str) -> str:
     return (
         '{"summary":"Summary text.","tags":[],'

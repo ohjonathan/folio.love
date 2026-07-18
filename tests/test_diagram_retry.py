@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import yaml
@@ -503,10 +504,16 @@ class TestConvertCliDiagramFlags:
             refreshed_notes=2, remaining_candidates=[(36, "provider_failure")],
         )
         mock_cls.return_value = mock_conv
-        result = self._runner().invoke(cli, ["convert", str(src), "--retry-failed-diagrams"])
+        report = SimpleNamespace(ready=True, llm_mode="run", checks=())
+        with patch("folio.cli._run_command_preflight", return_value=report):
+            result = self._runner().invoke(
+                cli,
+                ["convert", str(src), "--retry-failed-diagrams"],
+            )
         assert result.exit_code == 0
         mock_conv.convert_diagrams.assert_called_once()
         assert mock_conv.convert_diagrams.call_args.kwargs["retry_failed"] is True
+        assert mock_conv.convert_diagrams.call_args.kwargs["preflight_report"] is report
         assert "diagram retry" in result.output
         assert "Retried slides: 35, 36" in result.output
         assert "--retry-failed-diagrams" in result.output  # summary for remaining
@@ -525,7 +532,9 @@ class TestConvertCliDiagramFlags:
             diagram_retry_candidates=[(35, "provider_failure")],
         )
         mock_cls.return_value = mock_conv
-        result = self._runner().invoke(cli, ["convert", str(src)])
+        report = SimpleNamespace(ready=True, llm_mode="run", checks=())
+        with patch("folio.cli._run_command_preflight", return_value=report):
+            result = self._runner().invoke(cli, ["convert", str(src)])
         assert result.exit_code == 0
         assert "Diagram retry candidates:" in result.output
         assert "- slide 35: provider_failure" in result.output

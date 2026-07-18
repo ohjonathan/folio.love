@@ -1359,3 +1359,70 @@ class TestAnalysisCacheVersion:
     def test_cache_version_bumped(self):
         from folio.pipeline.analysis import _ANALYSIS_CACHE_VERSION
         assert _ANALYSIS_CACHE_VERSION >= 4
+
+
+class TestPreparedDiagramFallback:
+    def test_uses_frozen_fallback_without_provider_or_client_resolution(self):
+        from unittest.mock import patch
+
+        from folio.llm.runtime import RateLimiter
+        from folio.llm.types import (
+            ProviderOutput,
+            ProviderRuntimeSettings,
+            TokenUsage,
+        )
+        from folio.pipeline.diagram_extraction import _call_llm
+
+        primary_provider = object()
+        primary_client = object()
+        fallback_provider = object()
+        fallback_client = object()
+        calls = []
+
+        def execute(provider, client, model, inp, settings, limiter):
+            del inp, settings, limiter
+            calls.append((provider, client, model))
+            if provider is primary_provider:
+                raise RuntimeError("primary unavailable")
+            return ProviderOutput(
+                raw_text='{"diagram_type":"flowchart","nodes":[]}',
+                usage=TokenUsage(output_tokens=12, total_tokens=12),
+            )
+
+        settings = ProviderRuntimeSettings(max_attempts=1)
+        with (
+            patch(
+                "folio.pipeline.diagram_extraction.execute_with_retry",
+                side_effect=execute,
+            ),
+            patch("folio.pipeline.analysis.get_provider") as resolve_provider,
+        ):
+            output, usage = _call_llm(
+                primary_provider,
+                primary_client,
+                "primary-model",
+                "prompt",
+                (),
+                settings,
+                RateLimiter(rpm_limit=60),
+                fallback_chain=[
+                    (
+                        fallback_provider,
+                        fallback_client,
+                        "fallback-model",
+                        "openai",
+                    )
+                ],
+                all_provider_settings={"openai": settings},
+                fallback_limiters={},
+            )
+
+        resolve_provider.assert_not_called()
+        assert calls == [
+            (primary_provider, primary_client, "primary-model"),
+            (fallback_provider, fallback_client, "fallback-model"),
+        ]
+        assert output is not None
+        assert output.provider_name == "openai"
+        assert output.model_name == "fallback-model"
+        assert usage.total_tokens == 12

@@ -45,6 +45,9 @@ pip install folio-love
 
 The CLI command is `folio`.
 
+The base install includes native PPTX text extraction through
+`markitdown[pptx]`; no separate `python-pptx` extra is required.
+
 For agent-friendly setup (Cursor, Claude Code), see [Agentic Setup](https://github.com/ohjonathan/folio.love/blob/main/docs/guides/agentic_setup.md).
 
 Or install from source:
@@ -88,6 +91,24 @@ If neither renderer is available, export the deck to PDF manually and run `folio
 
 ## Quick Start
 
+**Check readiness before creating output**
+
+```bash
+folio doctor deck.pptx
+```
+
+**Configure an LLM profile safely**
+
+```bash
+folio setup llm
+```
+
+Setup prompts for the API key with hidden input, stores it in an ignored
+mode-0600 `.folio.env`, validates the configured model, and never accepts a
+plaintext API key as a command-line option. Pasted secrets containing Unicode
+record separators are rejected before any file is changed, preventing an
+invisible separator from truncating the stored credential.
+
 **First conversion**
 
 ```bash
@@ -108,8 +129,49 @@ folio convert deck.pptx --passes 2
 ```
 
 Without a valid API key, analysis is skipped gracefully -- the conversion still completes.
+Use `--require-llm` when a skipped LLM stage should instead fail before output.
 
 ## Commands
+
+### `folio doctor`
+
+Inspect configuration and source-specific readiness without creating output.
+
+```bash
+folio doctor
+folio doctor deck.pptx
+folio doctor ./materials --pattern "*.pptx"
+folio doctor transcript.vtt --llm-profile interview
+folio doctor deck.pptx --require-llm --json
+```
+
+Checks are reported as `PASS`, `WARN`, `FAIL`, or `SKIP`. JSON mode emits a
+stable `1.0` envelope containing `ready`, `llm_mode`, and sanitized check and
+remediation records. It also includes `degraded`, which is true only when
+applicable LLM work is skipped under the graceful default. With no source,
+doctor reports installation-wide
+capabilities; pass a source for the exact workflow decision.
+
+`ready` means the command can proceed safely under the requested policy; it
+does not by itself mean LLM analysis will run. Check `llm_mode`: `run` enables
+analysis, `skip` continues with explicitly flagged degraded output, and `fail`
+blocks the command. Add `--require-llm` when `skip` is not acceptable.
+
+### `folio setup llm`
+
+Create or update one LLM profile without putting a secret in shell history.
+
+```bash
+folio setup llm
+folio setup llm --profile interview --provider openai --model gpt-5.6-terra
+folio setup llm --profile gateway --provider anthropic \
+  --base-url https://ai-gateway.example.internal
+folio setup llm --skip-network-check
+```
+
+Model suggestions are advisory only: setup and doctor never change an explicit
+model ID automatically. `--skip-network-check` skips the bounded model lookup;
+run `folio doctor --llm-profile NAME` afterward.
 
 ### `folio convert`
 
@@ -158,6 +220,7 @@ folio convert deck.pptx \
 | `--industry` | Industry tags, comma-separated |
 | `--tags` | Manual tags to merge with auto-generated, comma-separated |
 | `--llm-profile` | Override the configured LLM profile for this run |
+| `--require-llm` | Fail before output when the applicable LLM route cannot run |
 | `--diagrams-only` | Re-run only diagram extraction on diagram/mixed slides (no Pass 1/2; deck body preserved); optionally scope to specific slides with `--slides`. Requires a prior conversion |
 | `--slides` | Comma-separated slide numbers for diagram retry (e.g. `35,36,39`); requires `--diagrams-only` or a `--retry-*-diagrams` flag, and scopes those retries to the listed slides |
 | `--retry-failed-diagrams` | Retry only diagram slides whose sidecar shows a provider failure (`pass_a_parse_outcome: provider_failure`) |
@@ -178,7 +241,11 @@ folio batch ./pdfs --pattern "*.pdf" --client Acme
 folio batch ./materials --no-dedicated-session
 ```
 
-Accepts the same flags as `convert` (`--client`, `--engagement`, `--passes`, `--llm-profile`, etc.). Default pattern is `*.pptx`. On macOS with PowerPoint, `--dedicated-session` (the default) enables periodic restart during long batch runs.
+Accepts the same flags as `convert` (`--client`, `--engagement`, `--passes`,
+`--llm-profile`, `--require-llm`, etc.). Default pattern is `*.pptx`. On macOS
+with PowerPoint, `--dedicated-session` (the default) enables periodic restart
+during long batch runs. One readiness probe is reused for the entire batch and
+for any renderer retry.
 
 ### `folio status`
 
@@ -306,6 +373,7 @@ folio ingest ./transcripts/cto_interview.md \
 | `--title` | Override note title (defaults to first H1 or source filename) |
 | `--target` | Override output path; point at an existing `.md` to re-ingest |
 | `--llm-profile` | Override the configured LLM profile for this run |
+| `--require-llm` | Fail before output when transcript analysis cannot run |
 | `--note`, `-n` | Version note |
 
 The output is a structured Markdown interaction note containing: a summary, key findings (claims, data points, decisions, open questions), extracted entities as Obsidian wikilinks, grounded quotes with confidence scores, and a collapsed raw transcript. VTT and SRT sources are normalized by stripping cue numbers, headers, cue settings, and caption markup while preserving timestamps and speaker labels where present. If LLM analysis is unavailable, a degraded note is written with visible warning flags. A provider-truncated analysis is never accepted, even if it contains parseable JSON; exhausted retries write no partial findings and use a distinct **Analysis Truncated** warning.
@@ -486,6 +554,7 @@ Folio looks for `folio.yaml` by walking up from the current directory. All field
 ```yaml
 # folio.yaml
 library_root: ./library              # Where converted decks are written
+env_file: .folio.env                 # Relative to this config file
 
 sources:                             # Optional; organize source directories
   - name: materials
@@ -496,21 +565,21 @@ llm:
   profiles:
     high_quality_anthropic:
       provider: anthropic
-      model: claude-sonnet-4-20250514
+      model: claude-sonnet-5
       api_key_env: ANTHROPIC_API_KEY
-      base_url_env: ANTHROPIC_BASE_URL   # Optional enterprise gateway
+      # base_url_env: ANTHROPIC_BASE_URL  # Uncomment only for a gateway
 
     fast_openai:
       provider: openai
-      model: gpt-4o-mini
+      model: gpt-5.6-terra
       api_key_env: OPENAI_API_KEY
-      base_url_env: OPENAI_BASE_URL      # Optional enterprise gateway
+      # base_url_env: OPENAI_BASE_URL      # Uncomment only for a gateway
 
     backup_google:
       provider: google
-      model: gemini-2.5-pro
+      model: gemini-3.5-flash
       api_key_env: GEMINI_API_KEY
-      base_url_env: GEMINI_BASE_URL      # Optional enterprise gateway
+      # base_url_env: GEMINI_BASE_URL      # Uncomment only for a gateway
 
   routing:
     default:
@@ -533,29 +602,68 @@ conversion:
   pptx_renderer: auto                # auto | libreoffice | powerpoint
 ```
 
-With no `folio.yaml`, Folio uses sensible defaults: output goes to `./library`, images render at 150 DPI, and analysis runs a single Anthropic-backed pass if `ANTHROPIC_API_KEY` is set. Interaction analysis uses an 8192-token response budget by default. When a provider reports truncation, Folio discards the response, retries that profile once with twice the configured `interaction_max_tokens` budget (up to 32768), then tries configured fallback profiles with their own provider budgets.
+With no `folio.yaml`, Folio uses sensible defaults: output goes to `./library`,
+images render at 150 DPI, and analysis uses Anthropic
+`claude-sonnet-5` if `ANTHROPIC_API_KEY` is set. This is the dated policy's
+current Sonnet target: Folio chains Anthropic's direct Sonnet 4 retirement hop
+through 4.6 to Anthropic's current Sonnet 5 migration recommendation. Folio
+never silently changes an explicit model ID. Interaction analysis uses an 8192-token
+response budget by default. When a provider reports truncation,
+Folio discards the response, retries that profile once with twice the configured
+`interaction_max_tokens` budget (up to 32768), then tries configured fallback
+profiles with their own provider budgets.
+
+For Anthropic's dated post-Opus-4.6 model IDs, Folio omits unsupported
+sampling parameters from Messages API requests. The base install requires an
+Anthropic SDK version with explicit Sonnet 5 API support. Visible text is
+collected without exposing thinking blocks. Existing explicit 4.6 or
+enterprise-gateway model IDs remain unchanged and retain their prior request
+shape.
 
 | Environment Variable | Purpose |
 |---------------------|---------|
 | `ANTHROPIC_API_KEY` | Anthropic credentials (included in base install) |
 | `OPENAI_API_KEY` | OpenAI credentials (requires `folio-love[llm]`) |
 | `GEMINI_API_KEY` | Google Gemini credentials (requires `folio-love[llm]`) |
-| `ANTHROPIC_BASE_URL` | Optional Anthropic-compatible gateway URL |
-| `OPENAI_BASE_URL` | Optional OpenAI-compatible gateway URL |
-| `GEMINI_BASE_URL` | Optional Gemini-compatible gateway URL |
+| `ANTHROPIC_BASE_URL` | Anthropic-compatible gateway URL when referenced by `base_url_env` |
+| `OPENAI_BASE_URL` | OpenAI-compatible gateway URL when referenced by `base_url_env` |
+| `GEMINI_BASE_URL` | Gemini-compatible gateway URL when referenced by `base_url_env` |
 
-### Enterprise Gateways and Preflight Warnings
+### Environment Files, Enterprise Gateways, and Preflight
+
+`env_file` is inert configuration data, not a shell script. Folio loads only
+environment names referenced by the selected primary and fallback profiles and
+does not mutate the process environment. A process-environment API key selects
+the complete process cohort for that profile; Folio will not mix that key with
+a gateway URL found only in `.folio.env`.
 
 If you route Folio through an enterprise AI gateway, keep the gateway URL in an
 environment variable and reference it from the profile with `base_url_env`.
-If the env var is unset or blank, Folio silently falls back to the SDK default
-endpoint.
+When an explicitly configured gateway value is missing or invalid, Folio fails
+closed for that route and never sends the credential to the provider's public
+endpoint. Default mode skips applicable LLM work and flags degraded output;
+`--require-llm` exits 1 before creating output.
 
-Folio now runs a warning-only model preflight once per selected profile per
-conversion run. This checks whether the configured model appears usable before
-the first expensive pass. The probe is bounded and uses the same runtime
-guardrails as normal model calls. A warning does **not** block conversion; it
-simply surfaces blocked or unavailable models earlier.
+**v1.6 upgrade note:** `base_url_env` is required when present. The v1.5 example
+configuration showed this field uncommented while describing the URL as
+optional. If you copied that example, either set the named gateway variable in
+the same process or env-file credential cohort, or remove/comment
+`base_url_env` to intentionally use the provider's public endpoint. Folio does
+not silently reinterpret a missing configured gateway as public routing.
+
+The CLI runs one bounded model lookup/listing per selected route profile before
+conversion, batch, or transcript ingest. It may suggest up to three available
+IDs but never changes the configured model. Once preflight chooses `skip` or
+`fail`, there are zero downstream analysis, diagram, entity, or fallback calls.
+Existing direct Python API calls retain their historical behavior unless the
+caller explicitly supplies a preflight report; automatic enforcement is the
+named CLI-command contract.
+
+### Legacy PowerPoint fidelity
+
+Legacy `.ppt` text is extracted from the renderer-normalized PDF and may have
+lower fidelity than native `.pptx` extraction. Use `folio doctor legacy.ppt`
+to check the selected renderer, Poppler, and PDF text capability together.
 
 ### Scanned and Image-Only PDFs
 

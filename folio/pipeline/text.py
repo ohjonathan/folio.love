@@ -1,5 +1,6 @@
 """Stage 3: Text extraction. Extract verbatim text per slide using MarkItDown."""
 
+import importlib.util
 import logging
 import re
 from dataclasses import dataclass, field
@@ -35,6 +36,88 @@ class ReconciliationResult:
     original_text_count: int
     image_count: int
     alignment_confidence: float  # min(text, image) / max(text, image); 1.0 = exact
+
+
+@dataclass(frozen=True)
+class TextExtractionCapability:
+    """Read-only result for an extraction dependency check."""
+
+    kind: str
+    available: bool
+    code: str
+    message: str
+    required_modules: tuple[str, ...] = ()
+
+
+def _module_available(module_name: str) -> bool:
+    """Return whether ``module_name`` can be imported without importing it.
+
+    ``find_spec`` can raise when a test or host application has inserted a
+    partially initialized module into ``sys.modules``.  A readiness check must
+    report that state as unavailable rather than crash.
+    """
+
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except (AttributeError, ImportError, ModuleNotFoundError, ValueError):
+        return False
+
+
+def inspect_pptx_extraction() -> TextExtractionCapability:
+    """Inspect native PPTX text capability without opening a document."""
+
+    missing = tuple(
+        name for name in ("markitdown", "pptx") if not _module_available(name)
+    )
+    if missing:
+        return TextExtractionCapability(
+            kind="pptx",
+            available=False,
+            code="dependency_missing",
+            message="PPTX extraction support is unavailable.",
+            required_modules=("markitdown", "pptx"),
+        )
+    return TextExtractionCapability(
+        kind="pptx",
+        available=True,
+        code="ok",
+        message="Native PPTX extraction support is available.",
+        required_modules=("markitdown", "pptx"),
+    )
+
+
+def inspect_pdf_extraction() -> TextExtractionCapability:
+    """Inspect PDF text capability without opening a document."""
+
+    available = _module_available("pdfplumber")
+    return TextExtractionCapability(
+        kind="pdf",
+        available=available,
+        code="ok" if available else "dependency_missing",
+        message=(
+            "PDF extraction support is available."
+            if available
+            else "PDF extraction support is unavailable."
+        ),
+        required_modules=("pdfplumber",),
+    )
+
+
+def inspect_docx_extraction() -> TextExtractionCapability:
+    """Inspect MarkItDown document capability without opening a document."""
+
+    available = _module_available("markitdown")
+    return TextExtractionCapability(
+        kind="docx",
+        available=available,
+        code="ok" if available else "dependency_missing",
+        message=(
+            "DOCX extraction support is available."
+            if available
+            else "DOCX extraction support is unavailable."
+        ),
+        required_modules=("markitdown",),
+    )
 
 
 def _detect_elements(text: str) -> list[dict]:
@@ -120,7 +203,11 @@ def _looks_like_table(text: str) -> bool:
     return len(pipe_lines) >= 3 and len(pipe_lines) / len(lines) > 0.5
 
 
-def extract(source_path: Path) -> dict[int, str]:
+def extract(
+    source_path: Path,
+    *,
+    normalized_pdf_path: Path | None = None,
+) -> dict[int, str]:
     """Extract text from PPTX/PDF with per-slide boundaries.
 
     Backward-compatible wrapper that returns plain strings.
@@ -132,10 +219,20 @@ def extract(source_path: Path) -> dict[int, str]:
         Dict mapping slide number (1-indexed) to plain text string.
         Empty dict if extraction fails completely (logged as warning).
     """
-    return {num: st.full_text for num, st in extract_structured(source_path).items()}
+    return {
+        num: st.full_text
+        for num, st in extract_structured(
+            source_path,
+            normalized_pdf_path=normalized_pdf_path,
+        ).items()
+    }
 
 
-def extract_structured(source_path: Path) -> dict[int, "SlideText"]:
+def extract_structured(
+    source_path: Path,
+    *,
+    normalized_pdf_path: Path | None = None,
+) -> dict[int, "SlideText"]:
     """Extract text from PPTX/PDF with per-slide boundaries.
 
     Args:
@@ -149,7 +246,15 @@ def extract_structured(source_path: Path) -> dict[int, "SlideText"]:
     suffix = source_path.suffix.lower()
 
     try:
-        if suffix in (".pptx", ".ppt"):
+        if suffix == ".pptx":
+            return _extract_pptx(source_path)
+        elif suffix == ".ppt":
+            # Legacy PowerPoint is not a native MarkItDown input.  Callers that
+            # normalize it to PDF can opt into the strict PDF seam.  The
+            # historical MarkItDown path remains as a compatibility fallback
+            # until every direct caller supplies the normalized artifact.
+            if normalized_pdf_path is not None:
+                return extract_legacy_ppt_from_pdf(normalized_pdf_path)
             return _extract_pptx(source_path)
         elif suffix == ".pdf":
             return _extract_pdf(source_path)
@@ -189,6 +294,56 @@ def extract_document_text(source_path: Path) -> SlideText:
         elements=_detect_elements(raw_text),
         is_empty=False,
     )
+
+
+def extract_docx_strict(source_path: Path) -> SlideText:
+    """Extract a DOCX through the strict document seam.
+
+    Unlike :func:`extract_structured`, this function never converts failures to
+    an empty result.  It is suitable for readiness probes and callers that need
+    a dependency/extraction failure to remain fatal.
+    """
+
+    source_path = Path(source_path)
+    if source_path.suffix.lower() != ".docx":
+        raise TextExtractionError(
+            f"Strict DOCX extraction requires a .docx source: {source_path.name}"
+        )
+    return extract_document_text(source_path)
+
+
+def extract_pptx_strict(source_path: Path) -> dict[int, "SlideText"]:
+    """Extract native PPTX text without the best-effort empty-result fallback."""
+
+    source_path = Path(source_path)
+    if source_path.suffix.lower() != ".pptx":
+        raise TextExtractionError(
+            f"Strict PPTX extraction requires a .pptx source: {source_path.name}"
+        )
+    return _extract_pptx(source_path)
+
+
+def extract_pdf_strict(source_path: Path) -> dict[int, "SlideText"]:
+    """Extract PDF text without the best-effort empty-result fallback."""
+
+    source_path = Path(source_path)
+    if source_path.suffix.lower() != ".pdf":
+        raise TextExtractionError(
+            f"Strict PDF extraction requires a .pdf source: {source_path.name}"
+        )
+    return _extract_pdf(source_path)
+
+
+def extract_legacy_ppt_from_pdf(
+    normalized_pdf_path: Path,
+) -> dict[int, "SlideText"]:
+    """Extract legacy ``.ppt`` text from its renderer-normalized PDF.
+
+    The caller owns normalization.  Keeping that boundary explicit prevents
+    text readiness checks from launching an Office renderer or creating output.
+    """
+
+    return extract_pdf_strict(normalized_pdf_path)
 
 
 def _extract_pptx(source_path: Path) -> dict[int, "SlideText"]:

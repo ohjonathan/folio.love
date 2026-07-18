@@ -18,6 +18,7 @@ from ..llm import (
     ImagePart, TokenUsage, RateLimiter, execute_with_retry,
 )
 from ..llm.runtime import EndpointNotAllowedError
+from ..llm.model_policy import default_model_for_provider
 from ..llm.types import (
     FallbackProfileSpec,
     FallbackProviderClient,
@@ -1131,7 +1132,7 @@ def _cached_provider_model(
 
 def analyze_slides(
     image_paths: list[Path],
-    model: str = "claude-sonnet-4-20250514",
+    model: str = default_model_for_provider("anthropic"),
     cache_dir: Optional[Path] = None,
     slide_texts: Optional[dict[int, "SlideText"]] = None,
     force_miss: bool = False,
@@ -1717,7 +1718,7 @@ def analyze_slides_deep(
     pass1_results: dict[int, SlideAnalysis],
     slide_texts: dict[int, "SlideText"],
     image_paths: list[Path],
-    model: str = "claude-sonnet-4-20250514",
+    model: str = default_model_for_provider("anthropic"),
     cache_dir: Optional[Path] = None,
     density_threshold: float = 2.0,
     skip_slides: Optional[set[int]] = None,

@@ -36,6 +36,73 @@ class NormalizationResult:
     renderer_used: str  # "libreoffice", "powerpoint", "pdf-copy"
 
 
+@dataclass(frozen=True)
+class RendererCapability:
+    """Read-only description of the configured Office renderer.
+
+    Capability inspection must stay safe to run before output creation.  In
+    particular, it must not create the PowerPoint staging directory, launch an
+    Office application, or start a conversion subprocess.
+    """
+
+    preference: str
+    available: bool
+    renderer: str | None
+    executable: str | None = None
+    message: str = ""
+
+
+def inspect_renderer(preference: str = "auto") -> RendererCapability:
+    """Inspect renderer availability without mutating the filesystem.
+
+    This mirrors :func:`_select_renderer`'s selection order but returns a
+    value instead of raising when a supported renderer is unavailable.  It is
+    intentionally separate from the conversion path so readiness checks cannot
+    create ``_PPT_STAGING`` or launch LibreOffice/PowerPoint.
+    """
+
+    if preference not in {"auto", "libreoffice", "powerpoint"}:
+        raise ValueError(
+            "renderer preference must be 'auto', 'libreoffice', or "
+            f"'powerpoint', got {preference!r}"
+        )
+
+    if preference in {"auto", "libreoffice"}:
+        libreoffice = _find_libreoffice()
+        if libreoffice is not None:
+            return RendererCapability(
+                preference=preference,
+                available=True,
+                renderer="libreoffice",
+                executable=libreoffice,
+                message="LibreOffice renderer is available.",
+            )
+        if preference == "libreoffice":
+            return RendererCapability(
+                preference=preference,
+                available=False,
+                renderer="libreoffice",
+                message="Configured LibreOffice renderer is unavailable.",
+            )
+
+    if preference in {"auto", "powerpoint"} and _find_powerpoint():
+        return RendererCapability(
+            preference=preference,
+            available=True,
+            renderer="powerpoint",
+            message="Microsoft PowerPoint renderer is available.",
+        )
+
+    requested = "Microsoft PowerPoint" if preference == "powerpoint" else "Office"
+    renderer = "powerpoint" if preference == "powerpoint" else None
+    return RendererCapability(
+        preference=preference,
+        available=False,
+        renderer=renderer,
+        message=f"Configured {requested} renderer is unavailable.",
+    )
+
+
 def to_pdf(
     source_path: Path,
     output_dir: Path,
@@ -500,4 +567,3 @@ def _warn_portrait_pdf(pdf_path: Path) -> None:
                 )
     except Exception:
         pass  # Non-critical heuristic; never block on failure
-

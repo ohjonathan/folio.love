@@ -528,6 +528,7 @@ class TestToPdfRendererDispatch:
 
         with patch("folio.pipeline.normalize._validate_source"), \
              patch("folio.pipeline.normalize._select_renderer", return_value=("powerpoint", None)), \
+             patch("folio.pipeline.normalize._PPT_STAGING", tmp_path / "staging"), \
              patch("folio.pipeline.normalize._convert_with_powerpoint", side_effect=create_pdf):
             result = to_pdf(source, output, renderer="powerpoint")
 
@@ -630,7 +631,7 @@ class TestPptxOutputDir:
         assert result.renderer_used == "powerpoint"
 
     def test_pptx_output_dir_defaults_to_output_dir(self, tmp_path):
-        """When pptx_output_dir is None, PowerPoint uses output_dir."""
+        """When pptx_output_dir is None, staging is moved into output_dir."""
         source = tmp_path / "test.pptx"
         source.write_bytes(b"x" * 100)
         output = tmp_path / "output"
@@ -642,6 +643,7 @@ class TestPptxOutputDir:
 
         with patch("folio.pipeline.normalize._validate_source"), \
              patch("folio.pipeline.normalize._select_renderer", return_value=("powerpoint", None)), \
+             patch("folio.pipeline.normalize._PPT_STAGING", tmp_path / "staging"), \
              patch("folio.pipeline.normalize._convert_with_powerpoint", side_effect=create_pdf):
             result = to_pdf(source, output, renderer="powerpoint")
 
@@ -717,4 +719,3 @@ class TestPowerPointMitigationHint:
         msg = str(exc_info.value)
         assert "folio convert" in msg
         assert ".pdf" in msg
-

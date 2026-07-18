@@ -5,7 +5,9 @@ import json
 import sys
 import tempfile
 import logging
+from enum import Enum
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -17,16 +19,22 @@ from folio.llm.types import (
     ImagePart,
     ProviderInput,
     ProviderOutput,
+    ProviderConfigurationError,
+    ProviderPreflightResult,
     ProviderRuntimeSettings,
+    ResolvedCredentials,
     ResolvedLLMProfile,
     ResolvedLLMRoute,
     StageLLMMetadata,
     TokenUsage,
+    validate_gateway_url,
 )
 from folio.llm.providers import (
     AnthropicAnalysisProvider,
     GoogleAnalysisProvider,
     OpenAIAnalysisProvider,
+    _anthropic_rejects_temperature,
+    _anthropic_visible_text,
     _format_preflight_error,
     _resolve_base_url,
     _uses_custom_openai_base_url,
@@ -165,6 +173,90 @@ class TestAnthropicProvider:
         call_kwargs = mock_client.messages.create.call_args.kwargs
         assert call_kwargs["system"] == "System guidance"
         assert call_kwargs["messages"][0]["content"][-1]["text"] == "User payload"
+
+    def test_analyze_ignores_thinking_and_joins_visible_text_blocks(self):
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        response = make_anthropic_response("unused")
+        response.content = [
+            SimpleNamespace(type="thinking", thinking="must not be exposed"),
+            SimpleNamespace(type="text", text='{"slide_type":'),
+            {"type": "text", "text": '"data"}'},
+            SimpleNamespace(type="redacted_thinking", data="redacted"),
+        ]
+        mock_client.messages.create.return_value = response
+
+        output = provider.analyze(
+            mock_client,
+            "claude-sonnet-5",
+            ProviderInput(prompt="Analyze", images=(), max_tokens=256),
+        )
+
+        assert output.raw_text == '{"slide_type":"data"}'
+        assert "must not be exposed" not in output.raw_text
+
+    def test_visible_text_extraction_without_text_blocks_is_empty(self):
+        content = [
+            SimpleNamespace(type="thinking", thinking="private"),
+            {"type": "refusal", "refusal": "no"},
+        ]
+
+        assert _anthropic_visible_text(content) == ""
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "claude-sonnet-5",
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-fable-5",
+            "claude-mythos-5",
+        ],
+    )
+    def test_current_models_omit_temperature(self, model):
+        """Current Anthropic models reject non-default sampling parameters."""
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        mock_client.messages.create.return_value = make_anthropic_response(
+            make_pass1_json()
+        )
+
+        inp = ProviderInput(prompt="Analyze", images=(), max_tokens=256, temperature=0.0)
+        provider.analyze(mock_client, model, inp)
+
+        assert "temperature" not in mock_client.messages.create.call_args.kwargs
+
+    def test_older_model_preserves_temperature(self):
+        """Older and private-compatible routes retain the existing request shape."""
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        mock_client.messages.create.return_value = make_anthropic_response(
+            make_pass1_json()
+        )
+
+        inp = ProviderInput(prompt="Analyze", images=(), max_tokens=256, temperature=0.25)
+        provider.analyze(mock_client, "claude-sonnet-4-6", inp)
+
+        assert mock_client.messages.create.call_args.kwargs["temperature"] == 0.25
+
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("claude-sonnet-5", True),
+            ("claude-fable-5", True),
+            ("claude-mythos-5", True),
+            ("claude-opus-4-8", True),
+            ("claude-opus-4-7", True),
+            ("claude-sonnet-4-6", False),
+            ("claude-sonnet-4-20250514", False),
+            ("claude-opus-4-7-20260701", False),
+            ("claude-private-5", False),
+            ("enterprise-claude-5", False),
+            ("claude-private-latest", False),
+        ],
+    )
+    def test_temperature_compatibility_classification(self, model, expected):
+        assert _anthropic_rejects_temperature(model) is expected
 
     def test_classify_error_rate_limit(self):
         provider = AnthropicAnalysisProvider()
@@ -309,17 +401,16 @@ class TestBYOCredentialWiring:
             )
 
     @patch.dict(os.environ, {"OPENAI_API_KEY": "openai-test-key"})
-    def test_openai_base_url_env_ignored_when_unset(self):
+    def test_openai_base_url_env_missing_fails_closed(self):
         provider = get_provider("openai")
         openai_module = MagicMock()
         openai_ctor = MagicMock()
         openai_module.OpenAI = openai_ctor
         with patch.dict(sys.modules, {"openai": openai_module}):
-            provider.create_client(base_url_env="OPENAI_BASE_URL")
-        openai_ctor.assert_called_once_with(
-            api_key="openai-test-key",
-            max_retries=0,
-        )
+            with pytest.raises(ProviderConfigurationError) as captured:
+                provider.create_client(base_url_env="OPENAI_BASE_URL")
+        assert captured.value.code == "missing_base_url"
+        openai_ctor.assert_not_called()
 
     @patch.dict(os.environ, {
         "OPENAI_API_KEY": "openai-test-key",
@@ -354,6 +445,67 @@ class TestBYOCredentialWiring:
             http_options={"base_url": "https://gateway.example/google"},
         )
 
+    @pytest.mark.parametrize(
+        ("provider_name", "module_names"),
+        [
+            ("anthropic", {"anthropic": MagicMock()}),
+            ("openai", {"openai": MagicMock()}),
+            (
+                "google",
+                {"google": MagicMock(), "google.genai": MagicMock()},
+            ),
+        ],
+    )
+    def test_resolved_credentials_do_not_read_or_mix_process_environment(
+        self, provider_name, module_names
+    ):
+        if provider_name == "anthropic":
+            constructor = module_names["anthropic"].Anthropic
+        elif provider_name == "openai":
+            constructor = module_names["openai"].OpenAI
+        else:
+            module_names["google"].genai = module_names["google.genai"]
+            constructor = module_names["google.genai"].Client
+        credentials = ResolvedCredentials(
+            source="env_file",
+            api_key_env="PROFILE_KEY",
+            api_key="file-key",
+            base_url_env="PROFILE_GATEWAY",
+            base_url="https://file-gateway.example/v1",
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "PROFILE_KEY": "process-key",
+                "PROFILE_GATEWAY": "https://process-gateway.example/v1",
+            },
+            clear=True,
+        ):
+            with patch.dict(sys.modules, module_names):
+                get_provider(provider_name).create_client(credentials=credentials)
+        kwargs = constructor.call_args.kwargs
+        assert kwargs["api_key"] == "file-key"
+        if provider_name == "google":
+            assert kwargs["http_options"]["base_url"] == "https://file-gateway.example/v1"
+        else:
+            assert kwargs["base_url"] == "https://file-gateway.example/v1"
+
+    def test_resolved_gateway_is_revalidated_before_sdk_construction(self):
+        provider = get_provider("openai")
+        credentials = ResolvedCredentials(
+            source="env_file",
+            api_key_env="OPENAI_KEY",
+            api_key="key",
+            base_url_env="OPENAI_GATEWAY",
+            base_url="https://user:password@gateway.example/path?secret=yes",
+        )
+        openai_module = MagicMock()
+        with patch.dict(sys.modules, {"openai": openai_module}):
+            with pytest.raises(ProviderConfigurationError) as captured:
+                provider.create_client(credentials=credentials)
+        assert captured.value.code == "invalid_base_url"
+        openai_module.OpenAI.assert_not_called()
+
     def test_anthropic_custom_env_var_missing_raises(self):
         provider = get_provider("anthropic")
         with patch.dict(os.environ, {}, clear=True):
@@ -380,23 +532,67 @@ class TestBaseUrlResolution:
     def test_empty_base_url_env_name_returns_none(self):
         assert _resolve_base_url("") is None
 
-    def test_missing_env_returns_none(self):
+    def test_missing_env_fails_closed(self):
         with patch.dict(os.environ, {}, clear=True):
-            assert _resolve_base_url("OPENAI_BASE_URL") is None
+            with pytest.raises(ProviderConfigurationError) as captured:
+                _resolve_base_url("OPENAI_BASE_URL")
+        assert captured.value.code == "missing_base_url"
 
-    def test_whitespace_env_returns_none(self):
+    def test_whitespace_env_is_invalid(self):
         with patch.dict(os.environ, {"OPENAI_BASE_URL": "   "}, clear=True):
-            assert _resolve_base_url("OPENAI_BASE_URL") is None
+            with pytest.raises(ProviderConfigurationError) as captured:
+                _resolve_base_url("OPENAI_BASE_URL")
+        assert captured.value.code == "invalid_base_url"
 
-    def test_strips_whitespace(self):
+    def test_does_not_normalize_whitespace(self):
         with patch.dict(os.environ, {"OPENAI_BASE_URL": "  https://gateway.example.com/v1  "}, clear=True):
-            assert _resolve_base_url("OPENAI_BASE_URL") == "https://gateway.example.com/v1"
+            with pytest.raises(ProviderConfigurationError) as captured:
+                _resolve_base_url("OPENAI_BASE_URL")
+        assert captured.value.code == "invalid_base_url"
 
-    def test_invalid_url_logs_warning_but_preserves_value(self, caplog):
+    def test_invalid_url_is_sanitized_and_never_logged(self, caplog):
+        unsafe = "https://user:secret@gateway.example/path?token=value"
         with caplog.at_level(logging.WARNING):
-            with patch.dict(os.environ, {"OPENAI_BASE_URL": "hello world"}, clear=True):
-                assert _resolve_base_url("OPENAI_BASE_URL") is None
-        assert "does not look like a URL; ignoring it" in caplog.text
+            with patch.dict(os.environ, {"OPENAI_BASE_URL": unsafe}, clear=True):
+                with pytest.raises(ProviderConfigurationError) as captured:
+                    _resolve_base_url("OPENAI_BASE_URL")
+        assert captured.value.code == "invalid_base_url"
+        assert unsafe not in str(captured.value)
+        assert unsafe not in repr(captured.value)
+        assert unsafe not in caplog.text
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "http://gateway.internal:8080/v1",
+            "https://gateway.example/v1",
+            "https://[::1]:8443/v1",
+        ],
+    )
+    def test_valid_internal_and_https_gateways(self, value):
+        assert validate_gateway_url(value, environment_variable="GATEWAY") == value
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "gateway.example/v1",
+            "ftp://gateway.example/v1",
+            "https:///missing-host",
+            "https://gateway.example:99999/v1",
+            "https://user:password@gateway.example/v1",
+            "https://gateway.example/v1?token=secret",
+            "https://gateway.example/v1#fragment",
+            "https://gateway.example/has space",
+            "https://gateway.example/has\\backslash",
+            "https://gateway.example/\x00control",
+        ],
+    )
+    def test_unsafe_gateways_fail_closed_without_value_disclosure(self, value):
+        with pytest.raises(ProviderConfigurationError) as captured:
+            validate_gateway_url(value, environment_variable="GATEWAY")
+        assert captured.value.code == "invalid_base_url"
+        assert value not in str(captured.value)
+        assert value not in repr(captured.value)
 
 
 class TestPreflightWarningFormatting:
@@ -653,92 +849,143 @@ class TestOpenAIAdapter:
         except ImportError:
             pytest.skip("openai not installed")
 
-    def test_preflight_prefers_model_lookup_on_default_endpoint(self):
+    def test_preflight_retrieve_success_returns_structured_available(self):
         provider = OpenAIAnalysisProvider()
         mock_client = MagicMock()
-        mock_client.base_url = "https://api.openai.com/v1"
         lookup_client = MagicMock()
         mock_client.with_options.return_value = lookup_client
 
-        with patch("folio.llm.providers.execute_with_retry") as mock_execute:
-            reason = provider.preflight(mock_client, "gpt-4o")
+        result = provider.preflight(mock_client, "gpt-4o")
 
-        assert reason is None
+        assert isinstance(result, ProviderPreflightResult)
+        assert result.outcome == "available"
+        assert result.reason_code == "ok"
+        assert result.configured_model == "gpt-4o"
+        assert result.call_count == 1
+        assert not result
         mock_client.with_options.assert_called_once_with(timeout=5.0)
         lookup_client.models.retrieve.assert_called_once_with("gpt-4o")
-        mock_execute.assert_not_called()
+        lookup_client.models.list.assert_not_called()
+        mock_client.chat.completions.create.assert_not_called()
 
-    def test_preflight_probes_execution_after_lookup_on_custom_gateway(self):
+    def test_preflight_failed_retrieve_uses_one_bounded_list(self):
         provider = OpenAIAnalysisProvider()
         mock_client = MagicMock()
-        mock_client.base_url = "https://gateway.example.com/openai/v1"
         lookup_client = MagicMock()
-        mock_client.with_options.return_value = lookup_client
-        settings = ProviderRuntimeSettings(
-            allowed_endpoints=("chat_completions",),
-            require_store_false=True,
+        retrieve_error = RuntimeError("raw secret provider failure")
+        retrieve_error.status_code = 404
+        lookup_client.models.retrieve.side_effect = retrieve_error
+        lookup_client.models.list.return_value = SimpleNamespace(
+            data=[SimpleNamespace(id=f"gpt-candidate-{index:02d}") for index in range(25)]
         )
+        mock_client.with_options.return_value = lookup_client
 
-        with patch(
-            "folio.llm.providers.execute_with_retry",
-            return_value=ProviderOutput(raw_text="ok"),
-        ) as mock_execute:
-            reason = provider.preflight(mock_client, "gpt-4o", settings)
+        result = provider.preflight(mock_client, "gpt-missing")
 
-        assert reason is None
-        mock_client.with_options.assert_called_once_with(timeout=5.0)
-        lookup_client.models.retrieve.assert_called_once_with("gpt-4o")
-        mock_execute.assert_called_once()
-        _, _, _, inp, runtime_settings, _ = mock_execute.call_args.args
-        assert inp.require_store_false is True
-        assert inp.timeout_seconds == 5.0
-        assert runtime_settings.max_attempts == 1
-        assert runtime_settings.allowed_endpoints == ("chat_completions",)
+        assert result.outcome == "unavailable"
+        assert result.reason_code == "model_unavailable"
+        assert result.call_count == 2
+        assert result.record_count == 20
+        assert len(result.suggestions) == 3
+        assert "raw secret provider failure" not in str(result)
+        assert "raw secret provider failure" not in repr(result)
+        lookup_client.models.retrieve.assert_called_once_with("gpt-missing")
+        lookup_client.models.list.assert_called_once_with()
+        mock_client.chat.completions.create.assert_not_called()
 
-    def test_preflight_falls_back_to_runtime_probe_when_lookup_fails(self):
+    def test_preflight_nondefinitive_failure_and_bounded_prefix_are_inconclusive(self):
         provider = OpenAIAnalysisProvider()
         mock_client = MagicMock()
-        mock_client.base_url = "https://api.openai.com/v1"
         lookup_client = MagicMock()
-        lookup_client.models.retrieve.side_effect = RuntimeError("models endpoint unavailable")
-        mock_client.with_options.return_value = lookup_client
-        settings = ProviderRuntimeSettings(
-            allowed_endpoints=("chat_completions",),
-            require_store_false=True,
+        lookup_client.models.retrieve.side_effect = RuntimeError("temporary lookup failure")
+        lookup_client.models.list.return_value = SimpleNamespace(
+            data=[
+                *(
+                    SimpleNamespace(id=f"gpt-candidate-{index:02d}")
+                    for index in range(20)
+                ),
+                SimpleNamespace(id="gpt-target-at-record-21"),
+            ]
         )
-
-        with patch(
-            "folio.llm.providers.execute_with_retry",
-            return_value=ProviderOutput(raw_text="ok"),
-        ) as mock_execute:
-            reason = provider.preflight(mock_client, "gpt-4o", settings)
-
-        assert reason is None
-        mock_client.with_options.assert_called_once_with(timeout=5.0)
-        lookup_client.models.retrieve.assert_called_once_with("gpt-4o")
-        mock_execute.assert_called_once()
-        _, _, _, inp, runtime_settings, _ = mock_execute.call_args.args
-        assert inp.require_store_false is True
-        assert inp.timeout_seconds == 5.0
-        assert runtime_settings.max_attempts == 1
-        assert runtime_settings.allowed_endpoints == ("chat_completions",)
-
-    def test_preflight_returns_warning_reason_when_lookup_and_runtime_probe_fail(self):
-        provider = OpenAIAnalysisProvider()
-        mock_client = MagicMock()
-        mock_client.base_url = "https://gateway.example.com/openai/v1"
-        lookup_client = MagicMock()
-        lookup_client.models.retrieve.side_effect = RuntimeError("lookup blocked")
         mock_client.with_options.return_value = lookup_client
 
-        with patch(
-            "folio.llm.providers.execute_with_retry",
-            side_effect=RuntimeError("chat blocked"),
-        ):
-            reason = provider.preflight(mock_client, "gpt-4o")
+        result = provider.preflight(mock_client, "gpt-target-at-record-21")
 
-        assert "chat blocked" in reason
-        assert "lookup also failed: lookup blocked" in reason
+        assert result.outcome == "inconclusive"
+        assert result.reason_code == "model_lookup_inconclusive"
+        assert result.call_count == 2
+        assert result.record_count == 20
+        lookup_client.models.retrieve.assert_called_once_with(
+            "gpt-target-at-record-21"
+        )
+        lookup_client.models.list.assert_called_once_with()
+
+    def test_preflight_list_can_confirm_exact_model(self):
+        provider = OpenAIAnalysisProvider()
+        mock_client = MagicMock()
+        lookup_client = MagicMock()
+        lookup_client.models.retrieve.side_effect = RuntimeError("retrieve unsupported")
+        lookup_client.models.list.return_value = SimpleNamespace(
+            data=[SimpleNamespace(id="gpt-private")]
+        )
+        mock_client.with_options.return_value = lookup_client
+
+        result = provider.preflight(mock_client, "gpt-private")
+
+        assert result.outcome == "available"
+        assert result.call_count == 2
+        assert result.record_count == 1
+
+    def test_preflight_lookup_failures_are_inconclusive_and_sanitized(self):
+        provider = OpenAIAnalysisProvider()
+        mock_client = MagicMock()
+        lookup_client = MagicMock()
+        lookup_client.models.retrieve.side_effect = RuntimeError("secret retrieve body")
+        lookup_client.models.list.side_effect = RuntimeError("secret list body")
+        mock_client.with_options.return_value = lookup_client
+
+        result = provider.preflight(mock_client, "gpt-private")
+
+        assert result.outcome == "inconclusive"
+        assert result.reason_code == "model_lookup_inconclusive"
+        assert result.call_count == 2
+        assert "secret" not in str(result)
+        assert "secret" not in repr(result)
+        mock_client.chat.completions.create.assert_not_called()
+
+    def test_preflight_timeout_scoping_failure_is_structured_and_sanitized(self):
+        provider = OpenAIAnalysisProvider()
+        mock_client = MagicMock()
+        mock_client.with_options.side_effect = RuntimeError("secret setup body")
+
+        result = provider.preflight(mock_client, "gpt-private")
+
+        assert result.outcome == "inconclusive"
+        assert result.call_count == 0
+        assert result.record_count == 0
+        assert "secret" not in str(result)
+        assert "secret" not in repr(result)
+
+    def test_preflight_filters_untrusted_model_ids_from_suggestions(self):
+        provider = OpenAIAnalysisProvider()
+        mock_client = MagicMock()
+        lookup_client = MagicMock()
+        lookup_client.models.retrieve.side_effect = RuntimeError("retrieve failed")
+        unsafe_id = "raw secret response\nheader:value"
+        lookup_client.models.list.return_value = SimpleNamespace(
+            data=[
+                SimpleNamespace(id=unsafe_id),
+                SimpleNamespace(id="x" * 257),
+                SimpleNamespace(id="gpt-safe-candidate"),
+            ]
+        )
+        mock_client.with_options.return_value = lookup_client
+
+        result = provider.preflight(mock_client, "gpt-missing")
+
+        assert result.suggestions == ("gpt-safe-candidate",)
+        assert unsafe_id not in str(result)
+        assert unsafe_id not in repr(result)
 
 
 class TestGoogleAdapter:
@@ -788,6 +1035,33 @@ class TestGoogleAdapter:
                 mock_types.GenerateContentConfig.return_value = MagicMock()
                 output = provider.analyze(mock_client, "gemini-2.5-pro", inp)
 
+        assert output.truncated is True
+
+    def test_analyze_detects_real_enum_shaped_truncation(self):
+        class FinishReason(Enum):
+            MAX_TOKENS = "MAX_TOKENS"
+
+        provider = GoogleAnalysisProvider()
+        mock_client = MagicMock()
+        mock_client.models.generate_content.return_value = make_google_response(
+            "partial", finish_reason=FinishReason.MAX_TOKENS
+        )
+        inp = ProviderInput(prompt="Analyze", images=(), max_tokens=2048)
+
+        with patch.dict(
+            "sys.modules",
+            {
+                "google": MagicMock(),
+                "google.genai": MagicMock(),
+                "google.genai.types": MagicMock(),
+            },
+        ):
+            import google.genai.types as mock_types
+
+            mock_types.GenerateContentConfig.return_value = MagicMock()
+            output = provider.analyze(mock_client, "gemini-2.5-pro", inp)
+
+        assert str(FinishReason.MAX_TOKENS) == "FinishReason.MAX_TOKENS"
         assert output.truncated is True
 
     def test_analyze_multiple_images(self):
@@ -863,86 +1137,231 @@ class TestGoogleAdapter:
         mock_client = MagicMock()
         mock_client.models.get.return_value = {"name": "gemini-2.5-pro"}
 
-        reason = provider.preflight(mock_client, "gemini-2.5-pro")
+        result = provider.preflight(mock_client, "gemini-2.5-pro")
 
-        assert reason is None
+        assert result.outcome == "available"
+        assert result.call_count == 1
         mock_client.models.get.assert_called_once_with(
-            name="gemini-2.5-pro",
-            config={"http_options": {"timeout": 5.0}},
+            model="gemini-2.5-pro",
+            config={"http_options": {"timeout": 5000}},
+        )
+        mock_client.models.list.assert_not_called()
+        mock_client.models.generate_content.assert_not_called()
+
+    def test_preflight_failed_get_uses_one_bounded_list_page(self):
+        provider = GoogleAnalysisProvider()
+        mock_client = MagicMock()
+        retrieve_error = RuntimeError("raw gateway response")
+        retrieve_error.status_code = 404
+        mock_client.models.get.side_effect = retrieve_error
+        mock_client.models.list.return_value = [
+            SimpleNamespace(name=f"models/gemini-candidate-{index:02d}")
+            for index in range(25)
+        ]
+
+        result = provider.preflight(mock_client, "gemini-missing")
+
+        assert result.outcome == "unavailable"
+        assert result.call_count == 2
+        assert result.record_count == 20
+        assert len(result.suggestions) == 3
+        assert "raw gateway response" not in repr(result)
+        mock_client.models.list.assert_called_once_with(
+            config={
+                "page_size": 20,
+                "http_options": {"timeout": 5000},
+            }
         )
         mock_client.models.generate_content.assert_not_called()
 
-    def test_preflight_falls_back_to_generate_content_when_lookup_fails(self):
+    def test_preflight_reads_only_current_google_pager_page(self):
+        class Pager:
+            def __init__(self):
+                self.page = [SimpleNamespace(name="models/gemini-first-page")]
+                self.iterated = False
+
+            def __iter__(self):
+                self.iterated = True
+                raise AssertionError("Pager iteration would retrieve another page")
+
         provider = GoogleAnalysisProvider()
         mock_client = MagicMock()
-        mock_client.models.get.side_effect = RuntimeError("lookup unsupported")
-        with patch(
-            "folio.llm.providers.execute_with_retry",
-            return_value=ProviderOutput(raw_text="ok"),
-        ) as mock_execute:
-            reason = provider.preflight(mock_client, "gemini-2.5-pro")
+        mock_client.models.get.side_effect = RuntimeError("temporary lookup failure")
+        pager = Pager()
+        mock_client.models.list.return_value = pager
 
-        assert reason is None
-        mock_client.models.get.assert_called_once_with(
-            name="gemini-2.5-pro",
-            config={"http_options": {"timeout": 5.0}},
+        result = provider.preflight(mock_client, "gemini-beyond-first-page")
+
+        assert result.outcome == "inconclusive"
+        assert result.call_count == 2
+        assert result.record_count == 1
+        assert pager.iterated is False
+        mock_client.models.list.assert_called_once()
+
+    def test_preflight_without_model_apis_is_inconclusive_without_inference(self):
+        provider = GoogleAnalysisProvider()
+        generate_content = MagicMock()
+        mock_client = SimpleNamespace(
+            models=SimpleNamespace(generate_content=generate_content)
         )
-        mock_execute.assert_called_once()
 
-    def test_preflight_without_model_get_uses_generate_content(self):
-        provider = GoogleAnalysisProvider()
-        mock_client = MagicMock()
-        del mock_client.models.get
-        with patch(
-            "folio.llm.providers.execute_with_retry",
-            return_value=ProviderOutput(raw_text="ok"),
-        ) as mock_execute:
-            reason = provider.preflight(mock_client, "gemini-2.5-pro")
+        result = provider.preflight(mock_client, "gemini-2.5-pro")
 
-        assert reason is None
-        mock_execute.assert_called_once()
+        assert result.outcome == "inconclusive"
+        assert result.call_count == 0
+        generate_content.assert_not_called()
 
 
 class TestAnthropicPreflight:
-    """Test Anthropic warning-only preflight behavior."""
+    """Test Anthropic content-free model preflight behavior."""
 
-    def test_preflight_uses_runtime_probe_with_guardrails(self):
+    def test_preflight_retrieve_success_includes_policy_warning(self):
         provider = AnthropicAnalysisProvider()
         mock_client = MagicMock()
-        settings = ProviderRuntimeSettings(
-            allowed_endpoints=("messages",),
-            require_store_false=True,
+        lookup_client = MagicMock()
+        mock_client.with_options.return_value = lookup_client
+
+        result = provider.preflight(
+            mock_client,
+            "claude-sonnet-4-20250514",
         )
 
-        with patch(
-            "folio.llm.providers.execute_with_retry",
-            return_value=ProviderOutput(raw_text="ok"),
-        ) as mock_execute:
-            reason = provider.preflight(
-                mock_client,
-                "claude-sonnet-4-20250514",
-                settings,
-            )
+        assert result.outcome == "available"
+        assert result.call_count == 1
+        assert result.policy_warnings[0].code == "model_retired"
+        mock_client.with_options.assert_called_once_with(timeout=5.0)
+        lookup_client.models.retrieve.assert_called_once_with(
+            "claude-sonnet-4-20250514"
+        )
+        lookup_client.models.list.assert_not_called()
+        mock_client.messages.create.assert_not_called()
 
-        assert reason is None
-        mock_execute.assert_called_once()
-        _, _, _, inp, runtime_settings, _ = mock_execute.call_args.args
-        assert inp.require_store_false is True
-        assert inp.timeout_seconds == 5.0
-        assert runtime_settings.max_attempts == 1
-        assert runtime_settings.allowed_endpoints == ("messages",)
-
-    def test_preflight_returns_warning_reason(self):
+    def test_preflight_retrieve_success_preserves_deprecation_warning(self):
         provider = AnthropicAnalysisProvider()
         mock_client = MagicMock()
+        lookup_client = MagicMock()
+        mock_client.with_options.return_value = lookup_client
 
-        with patch(
-            "folio.llm.providers.execute_with_retry",
-            side_effect=RuntimeError("model blocked"),
-        ):
-            reason = provider.preflight(mock_client, "claude-sonnet-4-20250514")
+        result = provider.preflight(
+            mock_client,
+            "claude-opus-4-1-20250805",
+        )
 
-        assert reason == "model blocked"
+        assert result.outcome == "available"
+        assert result.policy_warnings[0].code == "model_deprecated"
+        assert result.policy_warnings[0].suggested_model == "claude-opus-4-8"
+        lookup_client.models.retrieve.assert_called_once_with(
+            "claude-opus-4-1-20250805"
+        )
+        lookup_client.models.list.assert_not_called()
+        mock_client.messages.create.assert_not_called()
+
+    def test_preflight_failed_retrieve_lists_once_and_sanitizes(self):
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        lookup_client = MagicMock()
+        retrieve_error = RuntimeError("secret body")
+        retrieve_error.status_code = 404
+        lookup_client.models.retrieve.side_effect = retrieve_error
+        lookup_client.models.list.return_value = SimpleNamespace(
+            data=[
+                SimpleNamespace(id="claude-sonnet-5"),
+                SimpleNamespace(id="claude-sonnet-4-6"),
+                SimpleNamespace(id="claude-opus-4-6"),
+            ]
+        )
+        mock_client.with_options.return_value = lookup_client
+
+        result = provider.preflight(mock_client, "claude-missing")
+
+        assert result.outcome == "unavailable"
+        assert result.call_count == 2
+        assert result.record_count == 3
+        assert result.suggestions == (
+            "claude-sonnet-5",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+        )
+        assert "secret body" not in repr(result)
+        lookup_client.models.list.assert_called_once_with(limit=20)
+        mock_client.messages.create.assert_not_called()
+
+    def test_preflight_suggestions_exclude_retired_and_deprecated_models(self):
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        lookup_client = MagicMock()
+        retrieve_error = RuntimeError("not found")
+        retrieve_error.status_code = 404
+        lookup_client.models.retrieve.side_effect = retrieve_error
+        lookup_client.models.list.return_value = SimpleNamespace(
+            data=[
+                SimpleNamespace(id="claude-sonnet-4-20250514"),
+                SimpleNamespace(id="claude-opus-4-20250514"),
+                SimpleNamespace(id="claude-opus-4-1-20250805"),
+                SimpleNamespace(id="claude-sonnet-5"),
+                SimpleNamespace(id="claude-sonnet-4-6"),
+                SimpleNamespace(id="claude-opus-4-8"),
+            ]
+        )
+        mock_client.with_options.return_value = lookup_client
+
+        result = provider.preflight(mock_client, "claude-enterprise-missing")
+
+        assert result.outcome == "unavailable"
+        assert result.suggestions == (
+            "claude-sonnet-5",
+            "claude-opus-4-8",
+            "claude-sonnet-4-6",
+        )
+        assert "claude-sonnet-4-20250514" not in result.suggestions
+        assert "claude-opus-4-20250514" not in result.suggestions
+        assert "claude-opus-4-1-20250805" not in result.suggestions
+
+    def test_preflight_without_timeout_scoping_is_inconclusive(self):
+        provider = AnthropicAnalysisProvider()
+        messages_create = MagicMock()
+        mock_client = SimpleNamespace(
+            messages=SimpleNamespace(create=messages_create)
+        )
+
+        result = provider.preflight(mock_client, "claude-sonnet-4-6")
+
+        assert result.outcome == "inconclusive"
+        assert result.call_count == 0
+        messages_create.assert_not_called()
+
+    def test_preflight_timeout_scoping_failure_is_inconclusive(self):
+        provider = AnthropicAnalysisProvider()
+        mock_client = MagicMock()
+        mock_client.with_options.side_effect = RuntimeError("secret setup body")
+
+        result = provider.preflight(mock_client, "claude-sonnet-4-6")
+
+        assert result.outcome == "inconclusive"
+        assert result.call_count == 0
+        assert "secret" not in repr(result)
+
+
+class TestStructuredPreflightBounds:
+    @pytest.mark.parametrize(
+        ("field", "value", "message"),
+        [
+            ("call_count", 3, "call_count"),
+            ("record_count", 21, "record_count"),
+            ("call_count", True, "call_count"),
+        ],
+    )
+    def test_result_rejects_out_of_contract_counts(self, field, value, message):
+        kwargs = {
+            "provider": "openai",
+            "outcome": "inconclusive",
+            "reason_code": "model_lookup_inconclusive",
+            "configured_model": "gpt-private",
+            "probe_method": "unsupported",
+            field: value,
+        }
+        with pytest.raises(ValueError, match=message):
+            ProviderPreflightResult(**kwargs)
 
 
 class TestRuntimeFallbackChain:

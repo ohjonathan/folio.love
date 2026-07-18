@@ -10,6 +10,7 @@ def make_anthropic_response(text: str, stop_reason: str = "end_turn") -> MagicMo
     """Create a mock Anthropic Messages API response."""
     mock_response = MagicMock()
     mock_content = MagicMock()
+    mock_content.type = "text"
     mock_content.text = text
     mock_response.content = [mock_content]
     mock_response.stop_reason = stop_reason

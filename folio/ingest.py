@@ -7,12 +7,13 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from .config import FolioConfig
 from .correspondence import EMAIL_EXTENSIONS
 from .converter import _read_existing_frontmatter
 from .defaults import DefaultResolutionError, resolve_ingest_metadata
+from .llm.model_policy import MODEL_POLICY_VERSION, classify_model
 from .llm.runtime import EndpointNotAllowedError
 from .naming import (
     build_interaction_artifact_name,
@@ -99,6 +100,7 @@ def ingest_source(
     target: Optional[Path] = None,
     llm_profile: Optional[str] = None,
     note: Optional[str] = None,
+    preflight_report: Any | None = None,
 ) -> IngestResult:
     """Convert a transcript or notes file into an interaction note."""
 
@@ -113,6 +115,12 @@ def ingest_source(
         )
     if source_extension in EMAIL_EXTENSIONS:
         raise IngestError("Use ingest_email() or `folio ingest-email` for .eml sources.")
+    preflight_mode = getattr(preflight_report, "llm_mode", None)
+    if preflight_mode == "fail":
+        raise IngestError(
+            "LLM readiness is required, but the configured route is unavailable. "
+            "No output was created."
+        )
     if duration_minutes is not None and duration_minutes <= 0:
         raise IngestError("--duration-minutes must be a positive integer")
     if source_recording is not None:
@@ -197,28 +205,55 @@ def ingest_source(
             markdown_path,
         ).relative_path
 
-    profile = config.llm.resolve_profile(llm_profile, task="ingest")
-    fallback_profiles = config.llm.get_fallbacks(override=llm_profile, task="ingest")
+    prepared_primary, prepared_fallbacks, prepared_clients = _prepared_llm_runtime(
+        preflight_report
+    )
+    profile = prepared_primary or config.llm.resolve_profile(
+        llm_profile,
+        task="ingest",
+    )
+    fallback_profiles = (
+        list(prepared_fallbacks)
+        if prepared_fallbacks is not None
+        else config.llm.get_fallbacks(override=llm_profile, task="ingest")
+    )
     fallback_specs = [
         (fb.provider, fb.model, fb.api_key_env, fb.base_url_env)
         for fb in fallback_profiles
     ]
+    provider_client = prepared_clients[0] if prepared_clients else None
+    fallback_provider_clients = prepared_clients[1] if prepared_clients else None
 
-    try:
-        analysis_result = analyze_interaction_text(
-            normalized_source_body,
-            subtype,
-            provider_name=profile.provider,
-            model=profile.model,
-            api_key_env=profile.api_key_env,
-            base_url_env=profile.base_url_env,
-            fallback_profiles=fallback_specs,
-            all_provider_settings=config.providers,
-        )
-    except EndpointNotAllowedError as exc:
+    preflight_reason = _preflight_reason_code(preflight_report)
+    if preflight_mode == "skip":
         analysis_result = _degraded_analysis_result(
-            f"LLM analysis did not run: {exc}",
+            "LLM analysis was skipped by readiness preflight"
+            + (f" ({preflight_reason})." if preflight_reason else "."),
         )
+    else:
+        try:
+            analysis_result = analyze_interaction_text(
+                normalized_source_body,
+                subtype,
+                provider_name=profile.provider,
+                model=profile.model,
+                api_key_env=profile.api_key_env,
+                base_url_env=profile.base_url_env,
+                fallback_profiles=fallback_specs,
+                all_provider_settings=config.providers,
+                **(
+                    {
+                        "provider_client": provider_client,
+                        "fallback_provider_clients": fallback_provider_clients,
+                    }
+                    if prepared_clients
+                    else {}
+                ),
+            )
+        except EndpointNotAllowedError as exc:
+            analysis_result = _degraded_analysis_result(
+                f"LLM analysis did not run: {exc}",
+            )
     _apply_speaker_analytics_state(
         analysis_result,
         speaker_stats,
@@ -228,24 +263,33 @@ def ingest_source(
         ),
     )
 
-    try:
-        resolution_result = resolve_interaction_entities(
-            entities_path=entities_path,
-            extracted_entities=analysis_result.entities,
-            source_text=normalized_source_body,
-            provider_name=profile.provider,
-            model=profile.model,
-            api_key_env=profile.api_key_env,
-            base_url_env=profile.base_url_env,
-            fallback_profiles=fallback_specs,
-            all_provider_settings=config.providers,
-        )
-    except (EntityRegistryError, OSError) as exc:
-        raise IngestError(f"Entity resolution failed: {exc}") from exc
+    if preflight_mode != "skip":
+        try:
+            resolution_result = resolve_interaction_entities(
+                entities_path=entities_path,
+                extracted_entities=analysis_result.entities,
+                source_text=normalized_source_body,
+                provider_name=profile.provider,
+                model=profile.model,
+                api_key_env=profile.api_key_env,
+                base_url_env=profile.base_url_env,
+                fallback_profiles=fallback_specs,
+                all_provider_settings=config.providers,
+                **(
+                    {
+                        "provider_client": provider_client,
+                        "fallback_provider_clients": fallback_provider_clients,
+                    }
+                    if prepared_clients
+                    else {}
+                ),
+            )
+        except (EntityRegistryError, OSError) as exc:
+            raise IngestError(f"Entity resolution failed: {exc}") from exc
 
-    analysis_result.entities = resolution_result.entities
-    for warning in resolution_result.warnings:
-        logger.warning("Entity resolution: %s", warning)
+        analysis_result.entities = resolution_result.entities
+        for warning in resolution_result.warnings:
+            logger.warning("Entity resolution: %s", warning)
 
     preserved_metadata = resolve_interaction_preserved_metadata(
         existing_frontmatter=identity.existing_frontmatter,
@@ -270,16 +314,23 @@ def ingest_source(
         note=note,
     )
 
-    llm_metadata = {
-        "ingest": {
+    effective_provider = analysis_result.provider_name or profile.provider
+    effective_model = analysis_result.model_name or profile.model
+    ingest_llm_metadata = {
             "requested_profile": llm_profile or profile.name,
             "profile": profile.name,
-            "provider": analysis_result.provider_name or profile.provider,
-            "model": analysis_result.model_name or profile.model,
+            "provider": effective_provider,
+            "model": effective_model,
+            "model_policy_version": MODEL_POLICY_VERSION,
+            "model_semantic_class": classify_model(
+                effective_provider,
+                effective_model,
+                explicitly_configured=True,
+            ),
             "extraction_method": "source_text",
             "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "fallback_used": analysis_result.fallback_used,
-            "status": analysis_result.llm_status,
+            "status": "skipped" if preflight_mode == "skip" else analysis_result.llm_status,
             "pass_strategy": analysis_result.pass_strategy,
             "interaction_requested_max_tokens": analysis_result.interaction_requested_max_tokens,
             "interaction_final_max_tokens": analysis_result.interaction_final_max_tokens,
@@ -287,8 +338,11 @@ def ingest_source(
             "truncation_escalation_attempted": analysis_result.truncation_escalation_attempted,
             "truncation_escalation_succeeded": analysis_result.truncation_escalation_succeeded,
             "provider_attempts": list(analysis_result.provider_attempts),
-        }
     }
+    if preflight_report is not None:
+        ingest_llm_metadata["preflight_mode"] = preflight_mode
+        ingest_llm_metadata["preflight_reason"] = preflight_reason
+    llm_metadata = {"ingest": ingest_llm_metadata}
 
     frontmatter = generate_interaction(
         interaction_id=interaction_id,
@@ -753,6 +807,37 @@ def _degraded_analysis_result(message: str) -> InteractionAnalysisResult:
         pass_strategy="single_pass",
         llm_status="pending",
     )
+
+
+def _preflight_reason_code(report: Any | None) -> str | None:
+    """Return one sanitized LLM preflight reason without serializing a report."""
+    if report is None:
+        return None
+    for check in getattr(report, "checks", ()):
+        check_id = getattr(check, "id", "")
+        status = getattr(check, "status", "")
+        code = getattr(check, "code", "")
+        if check_id.startswith("llm.") and status in {"warn", "fail"} and code:
+            return str(code)
+    return None
+
+
+def _prepared_llm_runtime(report: Any | None):
+    """Return the frozen provider clients carried by an executable report."""
+    if getattr(report, "llm_mode", None) != "run":
+        return None, None, None
+    route = getattr(report, "prepared_route", None)
+    primary = getattr(route, "primary", None)
+    if primary is None:
+        raise IngestError("LLM readiness report is missing its prepared route")
+
+    primary_client = (primary.adapter, primary.client)
+    fallbacks = tuple(getattr(route, "fallbacks", ()))
+    fallback_clients = [
+        (item.adapter, item.client, item.model, item.provider)
+        for item in fallbacks
+    ]
+    return primary, fallbacks, (primary_client, fallback_clients)
 
 
 def _atomic_write_text(path: Path, content: str) -> None:

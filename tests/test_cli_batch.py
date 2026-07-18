@@ -2,12 +2,22 @@
 
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
 from folio.cli import cli, _content_hash
+
+
+@pytest.fixture(autouse=True)
+def command_preflight(monkeypatch):
+    """Keep legacy batch tests focused while exposing the command report seam."""
+    report = SimpleNamespace(ready=True, llm_mode="run", checks=())
+    preflight = MagicMock(return_value=report)
+    monkeypatch.setattr("folio.cli._run_command_preflight", preflight)
+    return preflight
 
 
 class TestContentHash:
@@ -62,6 +72,35 @@ class TestBatchDedup:
         assert "Duplicates skipped: 1" in result.output
 
     @patch("folio.cli.FolioConverter")
+    def test_six_files_share_one_command_preflight_report(
+        self,
+        mock_converter_cls,
+        command_preflight,
+        tmp_path,
+    ):
+        for index in range(6):
+            (tmp_path / f"deck_{index}.pptx").write_bytes(f"content-{index}".encode())
+
+        mock_converter = MagicMock()
+        mock_result = MagicMock(slide_count=1, renderer_used="powerpoint")
+        mock_converter.convert.return_value = mock_result
+        mock_converter_cls.return_value = mock_converter
+
+        result = CliRunner().invoke(
+            cli,
+            ["batch", str(tmp_path), "--pattern", "*.pptx"],
+        )
+
+        assert result.exit_code == 0, result.output
+        command_preflight.assert_called_once()
+        assert mock_converter.convert.call_count == 6
+        frozen_report = command_preflight.return_value
+        assert all(
+            call.kwargs["preflight_report"] is frozen_report
+            for call in mock_converter.convert.call_args_list
+        )
+
+    @patch("folio.cli.FolioConverter")
     def test_different_content_both_process(self, mock_converter_cls, tmp_path):
         """Different content → both process, regardless of names.
 
@@ -110,7 +149,7 @@ class TestBatchDedup:
 
     @patch("folio.cli.FolioConverter")
     def test_summary_shows_both_counters(self, mock_converter_cls, tmp_path):
-        """Summary always includes both duplicate and empty counters."""
+        """Summary always includes invalid, duplicate, and empty counters."""
         f = tmp_path / "only.pptx"
         f.write_bytes(b"content")
 
@@ -124,6 +163,7 @@ class TestBatchDedup:
         runner = CliRunner()
         result = runner.invoke(cli, ["batch", str(tmp_path), "--pattern", "*.pptx"])
 
+        assert "Non-convertible entries skipped: 0" in result.output
         assert "Duplicates skipped: 0" in result.output
         assert "Empty files skipped: 0" in result.output
 
@@ -221,6 +261,105 @@ class TestDedupRobustness:
 
         assert "Mode: PDF mitigation" not in result.output
         assert "Empty files skipped: 2" in result.output
+
+
+class TestBatchEntryIsolation:
+    """Invalid glob entries are isolated before batch-wide preflight."""
+
+    @patch("folio.cli.FolioConverter")
+    def test_broad_pattern_skips_unrelated_entries_but_processes_supported_file(
+        self,
+        mock_converter_cls,
+        command_preflight,
+        tmp_path,
+    ):
+        healthy = tmp_path / "healthy.pptx"
+        healthy.write_bytes(b"pptx content")
+        unreadable = tmp_path / "unreadable.pptx"
+        unreadable.write_bytes(b"unreadable metadata")
+        (tmp_path / "notes.xlsx").write_bytes(b"spreadsheet")
+        (tmp_path / ".DS_Store").write_bytes(b"metadata")
+        (tmp_path / "assets").mkdir()
+
+        mock_converter = MagicMock()
+        mock_converter.convert.return_value = MagicMock(
+            slide_count=1,
+            renderer_used="powerpoint",
+        )
+        mock_converter_cls.return_value = mock_converter
+
+        original_stat = Path.stat
+
+        def selective_stat(path, *args, **kwargs):
+            if path == unreadable:
+                raise PermissionError("stat denied")
+            return original_stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", selective_stat):
+            result = CliRunner().invoke(
+                cli,
+                ["batch", str(tmp_path), "--pattern", "*"],
+            )
+
+        assert result.exit_code == 0, result.output
+        command_preflight.assert_called_once()
+        assert command_preflight.call_args.args[1] == [healthy]
+        mock_converter.convert.assert_called_once()
+        assert mock_converter.convert.call_args.kwargs["source_path"] == healthy
+        assert "unsupported format" in result.output
+        assert "not a file" in result.output
+        assert "stat error" in result.output
+        assert "Non-convertible entries skipped: 4" in result.output
+
+    @patch("folio.cli.FolioConverter")
+    def test_default_pattern_skips_dangling_and_directory_pptx_entries(
+        self,
+        mock_converter_cls,
+        command_preflight,
+        tmp_path,
+    ):
+        healthy = tmp_path / "healthy.pptx"
+        healthy.write_bytes(b"pptx content")
+        (tmp_path / "folder.pptx").mkdir()
+        (tmp_path / "dangling.pptx").symlink_to(tmp_path / "missing-target.pptx")
+
+        mock_converter = MagicMock()
+        mock_converter.convert.return_value = MagicMock(
+            slide_count=1,
+            renderer_used="powerpoint",
+        )
+        mock_converter_cls.return_value = mock_converter
+
+        result = CliRunner().invoke(cli, ["batch", str(tmp_path)])
+
+        assert result.exit_code == 0, result.output
+        command_preflight.assert_called_once()
+        assert command_preflight.call_args.args[1] == [healthy]
+        assert mock_converter.convert.call_count == 1
+        assert "missing or dangling" in result.output
+        assert "not a file" in result.output
+        assert "Non-convertible entries skipped: 2" in result.output
+
+    @patch("folio.cli.FolioConverter")
+    def test_all_invalid_entries_skip_preflight_and_conversion(
+        self,
+        mock_converter_cls,
+        command_preflight,
+        tmp_path,
+    ):
+        (tmp_path / "folder.pptx").mkdir()
+        (tmp_path / "dangling.pptx").symlink_to(tmp_path / "missing-target.pptx")
+        mock_converter = MagicMock()
+        mock_converter_cls.return_value = mock_converter
+
+        result = CliRunner().invoke(cli, ["batch", str(tmp_path)])
+
+        assert result.exit_code == 0, result.output
+        command_preflight.assert_not_called()
+        mock_converter.convert.assert_not_called()
+        assert "Converting 0 files..." in result.output
+        assert "No files processed." in result.output
+        assert "Non-convertible entries skipped: 2" in result.output
 
 
 class TestSameBasenameDifferentContent:
