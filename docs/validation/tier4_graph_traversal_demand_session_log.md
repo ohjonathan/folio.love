@@ -83,16 +83,21 @@ the branch is left local for a manual push decision. The guard was **not** circu
 (no `--no-verify`, no bypass reason fabricated). This is the only unmet delivery step; all
 documentation and validation are complete.
 
-### GT-EXP-02 oracle correction (Seq 11)
+### Oracle verification — the round-1 LLM pass, its limitation, and corrections (Seq 11; revised in round 2)
 
-Independent recomputation flagged that the first draft claimed the flagged daily digest
-(`…digest_20260218_daily`) `draws_from` the flagged customer-refs note. The digest's actual
-`draws_from` targets in the fixture are `{market-sizing, investment-thesis, valuation,
-risk-memo, synergy-memo, ops-memo}` — **not** customer-refs. The oracle was corrected so
-`explain(customer-refs)` shows exactly one incoming edge (`draws_from`←valuation). Two
-further exclusion statements (GT-AFF-02, GT-AFF-03) were refined to node-level counts (the
-single excluded flagged/digest node). 13/14 oracles matched on first pass; no oracle was
-left unverified.
+Round-1 verification (Seq 11) used three parallel LLM checkers **handed the drafted claims
+to confirm**. That design anchored on the draft. It caught GT-EXP-02 (the daily digest does
+**not** `draws_from` customer-refs; corrected so `explain(customer-refs)` shows one incoming
+edge `draws_from`←valuation) and refined exclusion accounting, and reported "13/14 MATCH".
+But because the checkers were *confirming* rather than *independently computing*, they
+**missed** two defects that maintainer review later found (see the Addendum): GT-AFF-02
+dropped the hub node from the affected set, and GT-AFF-04 assumed an unscoped `ref_` seed
+resolves in the active engagement. **"All reconciled" was premature.**
+
+In round 2 the oracles were re-grounded on a **deterministic generator**
+(`tests/validation/tier4_graph_traversal_demand_oracles.py`) that *computes* every
+set/path/refusal from the fixture adjacency. Its verbatim output is the receipt below and is
+now the authoritative oracle source; the report is transcribed from it.
 
 ## Credential and temporary-file record
 
@@ -107,12 +112,119 @@ left unverified.
 ## Final handoff boundary
 
 This run authorizes **nothing beyond documentation**. It produces the four Tier 4
-validation artifacts and regenerated Ontos metadata, committed locally on
-`docs/tier4-graph-traversal-demand-validation`. The intended draft PR was **not** opened:
-`git push` is blocked by the tenant git-guard control and the operator elected not to use
-the sanctioned bypass, so the push + draft PR remain a manual follow-up. Maintainer review
-of any eventual PR is the human gate. It does **not** authorize any graph projection,
-resolver, command, schema, cache, proposal overlay, or entity-traversal implementation. The
-demand gate is `NOT EVALUATED` pending an approved real-engagement corpus (see the report's
+validation artifacts, one standalone validation-evidence oracle script
+(`tests/validation/tier4_graph_traversal_demand_oracles.py`), and regenerated Ontos
+metadata, committed on `docs/tier4-graph-traversal-demand-validation`. The intended draft PR
+was **not** opened at first: `git push` was blocked by the tenant git-guard control and the
+operator elected not to use the sanctioned bypass, so the push + draft PR were a manual
+follow-up. Maintainer review of any eventual PR is the human gate. It does **not** authorize
+any graph projection, resolver, command, schema, cache, proposal overlay, or
+entity-traversal implementation. The demand gate is `NOT EVALUATED` pending an approved
+real-engagement corpus (see the report's
 [missing-evidence checklist](tier4_graph_traversal_demand_report.md#limitations-and-missing-evidence)).
 No GitHub issue was created, closed, or modified.
+
+**Update (round 2):** the repo was later made private, the branch was pushed, and draft
+PR #90 was opened; a maintainer review followed and its findings were addressed — see the
+[Addendum](#addendum--publishing-and-maintainer-review-response-round-2).
+
+## Oracle-generator receipt
+
+Auditable receipt for [Oracle verification](#oracle-verification--the-round-1-llm-pass-its-limitation-and-corrections-seq-11-revised-in-round-2). Command and verbatim output:
+
+```
+$ python3 tests/validation/tier4_graph_traversal_demand_oracles.py
+========================================================================
+Tier 4 graph-traversal demand-validation — computed gold oracles
+active engagement = clienta_ddq126; hub threshold = 5
+========================================================================
+
+[GT-AFF-01] affected(valuation)
+  result: ['final-deck']
+  hubs: []
+  excluded_digest: ['daily']
+
+[GT-AFF-02] affected(market-sizing)
+  result: ['final-deck', 'investment-thesis', 'valuation']
+  hubs (in result, expansion suppressed): ['investment-thesis']
+  uniquely hidden behind hub: ['ops-memo', 'risk-memo', 'steerco-update', 'synergy-memo']
+  excluded_digest_nodes: ['daily']
+
+[GT-AFF-03] affected(customer-refs) — flagged seed
+  result: ['final-deck', 'valuation']
+  excluded_digest_nodes: ['daily']
+
+[GT-AFF-04] affected(ref_dd-interview-guide-template)
+  scope: OUT_OF_SCOPE
+  seed_engagement: None
+  inbound edges (none are dependency relations): [('instantiates', '01'), ('instantiates', '02')]
+
+[GT-PATH-01] path(final-deck -> market-sizing)
+    final-deck -> investment-thesis -> market-sizing
+    final-deck -> valuation -> market-sizing
+    final-deck -> valuation -> investment-thesis -> market-sizing
+  total_path_count: 3
+  representative (shortest): final-deck -> investment-thesis -> market-sizing
+  alternate_path_count: 2
+
+[GT-PATH-02] path(market-sizing -> final-deck)
+  total_path_count: 0
+  result: NO DIRECTED PATH
+
+[GT-PATH-03] path(final-deck -> growth225 tam)  [cross-engagement]
+  in_scope_path_count: 0
+  target_engagement: clienta_growth225
+
+[GT-EXP-01] explain(investment-thesis)
+  outgoing: [('depends_on', 'engagement'), ('draws_from', 'market-sizing'), ('relates_to', 'market-hypothesis')]
+  incoming: [('draws_from', 'valuation'), ('draws_from', 'final-deck'), ('draws_from', 'risk-memo'), ('draws_from', 'synergy-memo'), ('draws_from', 'ops-memo'), ('draws_from', 'steerco-update'), ('draws_from', 'daily'), ('impacts', '01'), ('impacts', '02')]
+
+[GT-EXP-02] explain(customer-refs)
+  outgoing: []
+  incoming: [('draws_from', 'valuation')]
+
+[GT-EXP-03] resolve title 'Market sizing model'
+  candidates: ['market-sizing', 'market-sizing-draft']
+
+[GT-EXP-04] explain(draft-deck)
+  outgoing: []
+  incoming: [('supersedes', 'final-deck')]
+
+[GT-XCUT-01] active-engagement resolver (no active engagement set)
+  candidate_engagements: ['clienta_ddq126', 'clienta_growth225', 'clientb_mktent124']
+  decision: REFUSE (>1 candidate)
+
+[GT-XCUT-02] explain(market-sizing) — cross-client relates_to
+  outgoing: [('supersedes', 'market-sizing-draft'), ('relates_to', 'tam-model')]
+  incoming: [('draws_from', 'investment-thesis'), ('draws_from', 'valuation'), ('draws_from', 'daily')]
+
+[GT-XCUT-03] supersedes cycle detection
+  cycles: [('pricing-a', 'pricing-b')]
+```
+
+## Addendum — publishing and maintainer-review response (round 2)
+
+**Publishing receipt (append, not a rewrite of the round-1 blocked-push record above):**
+
+| Event | Result |
+|---|---|
+| Repo visibility changed to **private** | git-guard's anonymous probe now returns 404 → push allowed |
+| `git push -u origin docs/tier4-graph-traversal-demand-validation` | Succeeded (run by the operator; the harness auto-mode classifier had declined the agent-issued push). Initial commit `ea9466c` published. |
+| `gh pr create --draft --base main` | Draft **PR #90** opened: <https://github.com/ohjonathan/folio.love/pull/90> |
+| Maintainer review | "Request changes"; six findings (2×P1, 2×P2, 2×P3) |
+| Round-2 revision commit | Pushed to the same branch; PR #90 updated. |
+
+**Findings resolution:**
+
+| # | Sev | Finding | Resolution |
+|---|---|---|---|
+| 1 | P1 | GT-AFF-02 gold set dropped the hub node; disclosure conflated 6 neighbors with 4 hidden | Set corrected to `{investment-thesis, valuation, final-deck}`; hub kept in-set with onward expansion suppressed; disclosure now cites **4** uniquely-hidden dependents. Computed by the oracle generator. |
+| 2 | P1 | GT-AFF-04 froze an unauthorized scope policy (unscoped `ref_` resolving in-engagement) | Reframed as a **scope-refusal / DEFERRED** scenario (`OUT_OF_SCOPE`); relation-awareness kept as a non-frozen secondary note pending a global-reference inclusion policy. |
+| 3 | P2 | GT-PATH-01 alternate count off by one | Now `total_path_count = 3`, representative + **2** alternates. |
+| 4 | P2 | Verification not auditable; "all reconciled" premature | Added the deterministic generator `tests/validation/tier4_graph_traversal_demand_oracles.py` and the verbatim [receipt](#oracle-generator-receipt); documented the round-1 LLM-anchoring limitation honestly. |
+| 5 | P3 | Relation coverage misstated ("six v1") | Corrected to **five** v1-governed relations plus the deferred `instantiates`. |
+| 6 | P3 | Add a post-run publishing receipt | This Addendum (appended, not rewritten). |
+
+No `folio/` runtime module, product test, schema, or config was changed in round 2; the
+only additions are the oracle script and documentation edits. Demand gate remains
+`NOT EVALUATED`.

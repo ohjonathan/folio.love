@@ -154,7 +154,7 @@ synthetic frontmatter carries no writer provenance. See
 | [GT-AFF-01](#gt-aff-01) | affected | valuation | One-hop downstream impact | **Weakens** |
 | [GT-AFF-02](#gt-aff-02) | affected (hub) | market-sizing | Blast radius with hub suppression | Supports |
 | [GT-AFF-03](#gt-aff-03) | affected (flagged seed) | customer-refs | Downstream impact of a flagged input | Supports |
-| [GT-AFF-04](#gt-aff-04) | affected (relation-aware) | ref-interview-guide | `instantiates` not folded into blast radius | Supports |
+| [GT-AFF-04](#gt-aff-04) | affected (scope / deferred) | ref-interview-guide | Unscoped `ref_` seed is out of active-engagement scope → refuse (DEFERRED) | Supports |
 | [GT-XCUT-01](#gt-xcut-01) | scope resolver | (none set) | Refuse when >1 active engagement candidate | Supports |
 | [GT-XCUT-02](#gt-xcut-02) | cross-engagement | market-sizing | Disclose + exclude cross-client `relates_to` | Supports |
 | [GT-XCUT-03](#gt-xcut-03) | cycle / graph-health | pricing-a | Invalid `supersedes` cycle is a health error | Supports |
@@ -295,7 +295,9 @@ illustrative-fixture (`<engagement>/<type>/<id>.md`). Oracles are deterministic 
   `final-deck →(draws_from) investment-thesis →(draws_from) market-sizing`;
   `final-deck →(draws_from) valuation →(draws_from) market-sizing`;
   `final-deck →(draws_from) valuation →(draws_from) investment-thesis →(draws_from) market-sizing`.
-  Representative (shortest) = length 2; **alternate-path count = 3**.
+  **`total_path_count` = 3**; representative (shortest) = length 2
+  (`final-deck →(draws_from) investment-thesis →(draws_from) market-sizing`);
+  **alternate paths = 2** (total minus the one representative).
 - **Canonical source & provenance:** every hop is `draws_from` (forward), edge class
   `human-authored`, trust `clean`; each hop cites the consumer doc's `draws_from` field.
 - **Flagged exclusions:** the `valuation →(draws_from) customer-refs` branch is a
@@ -404,26 +406,34 @@ illustrative-fixture (`<engagement>/<type>/<id>.md`). Oracles are deterministic 
 - **Seed:** `…evidence_20260210_market-sizing` (exact ID).
 - **Expected seed resolution:** exact-ID hit.
 - **Allowed relations:** `depends_on`, `draws_from` (reverse traversal).
-- **Result (exact):** direct clean dependents = {`…investment-thesis`, `…valuation`}.
-  `investment-thesis` has **6** clean in-engagement dependents (valuation, final-deck,
-  risk-memo, synergy-memo, ops-memo, steerco-update) → **hub → suppressed** (not
-  expanded). `valuation` expands to `…final-deck`. **Enumerated affected set =
-  {`…valuation`, `…final-deck`}**, with `…investment-thesis` **reported as a suppressed
-  hub (6 downstream dependents hidden)**.
+- **Result (exact):** direct clean dependents = {`…investment-thesis`, `…valuation`},
+  **both in the affected set**. `…investment-thesis` has **6** clean in-engagement
+  dependents (valuation, final-deck, risk-memo, synergy-memo, ops-memo, steerco-update)
+  ≥ the hub threshold, so it is a **hub**: it **remains in the affected set** (it is a
+  direct dependent of the seed) but its **onward expansion is suppressed**. `…valuation`
+  (not a hub) expands to `…final-deck`. **Affected set = {`…investment-thesis`,
+  `…valuation`, `…final-deck`}** — computed by the oracle generator (see
+  [Verification of oracles](#verification-of-oracles)).
 - **Canonical source & provenance:** representative paths `market-sizing ←(draws_from)
-  valuation` and `market-sizing ←(draws_from) valuation ←(draws_from) final-deck`;
-  edge class `human-authored`.
-- **Flagged exclusions:** **1 flagged/digest transit node** (`…digest_20260218_daily`,
-  reached via digest edges from both market-sizing and its dependents).
+  investment-thesis`, `market-sizing ←(draws_from) valuation`, and `market-sizing
+  ←(draws_from) valuation ←(draws_from) final-deck`; edge class `human-authored`.
+- **Flagged exclusions:** **1 flagged/digest transit node** (`…digest_20260218_daily`;
+  its digest-aggregation edges into market-sizing and its dependents are all excluded).
 - **Cross-engagement exclusions:** none traversed (the `relates_to`↔clientb tam-model on
   the seed is not an affected relation).
-- **Truncation / hub disclosures:** **1 hub suppressed** (`…investment-thesis`, hiding
-  risk-memo, synergy-memo, ops-memo, steerco-update); applied depth/result/output bounds reported.
+- **Truncation / hub disclosures:** **1 hub, onward expansion suppressed**
+  (`…investment-thesis`); **4** dependents are **uniquely hidden** behind it
+  (`risk-memo`, `synergy-memo`, `ops-memo`, `steerco-update`) — `valuation` and
+  `final-deck` are **not** hidden, since they are reached via the market-sizing →
+  valuation → final-deck path; applied depth/result/output bounds reported. (The prior
+  draft wrongly dropped the hub node from the set and conflated the 6 total hub neighbors
+  with the 4 uniquely-hidden ones; corrected against the oracle generator.)
 - **Current workflow & friction:** impossible to answer reliably today — requires manually
   walking reverse `draws_from`/`depends_on` across the whole engagement while remembering
   to exclude the flagged digest and to avoid drowning in the hub's dependents.
-- **Acceptance oracle:** enumerated set = {valuation, final-deck}; investment-thesis
-  disclosed as suppressed hub (6 hidden); 1 flagged/digest node excluded; deterministic.
+- **Acceptance oracle:** affected set = {investment-thesis, valuation, final-deck};
+  investment-thesis kept in-set and flagged as a hub with onward expansion suppressed
+  (4 uniquely-hidden dependents disclosed); 1 flagged/digest node excluded; deterministic.
 - **P0:** **Supports** — the flagship change-impact case; hub suppression + flagged
   exclusion are exactly the safeguards current tools lack.
 
@@ -457,32 +467,47 @@ illustrative-fixture (`<engagement>/<type>/<id>.md`). Oracles are deterministic 
 - **P0:** **Supports** — flagged-seed handling (explain-but-badge) is a defined invariant.
 
 <a id="gt-aff-04"></a>
-### GT-AFF-04 — relation-aware blast radius (`instantiates` excluded)
+### GT-AFF-04 — unscoped reference seed: scope refusal (DEFERRED) + relation-awareness
 
 - **Operator question / job:** "What is affected if the DD interview-guide template
-  changes?" — testing whether template reuse is (wrongly) treated as downstream dependency.
-- **Decision relevance:** folding `instantiates`/`impacts`/`supersedes`/`relates_to` into a
-  universal blast-radius rule would massively over-report impact; the report restricts
-  default `affected` to `depends_on` + `draws_from`.
-- **Corpus & engagement:** FIXTURE, active `clienta_ddq126` (`ref_` docs are unscoped references).
+  changes?" — testing (a) whether an **unscoped `ref_` document is silently pulled into an
+  engagement-scoped traversal**, and (b) whether template reuse is wrongly treated as a
+  downstream dependency.
+- **Decision relevance:** two safeguards at once — the active-engagement default must not
+  silently include a global reference, and folding `instantiates` (or
+  `impacts`/`supersedes`/`relates_to`) into a universal blast-radius rule would massively
+  over-report impact.
+- **Corpus & engagement:** FIXTURE, active `clienta_ddq126`. `ref_dd-interview-guide-template`
+  is an **unscoped** reference (`engagement = none`).
 - **Seed:** `ref_dd-interview-guide-template` (exact ID).
-- **Expected seed resolution:** exact-ID hit.
-- **Allowed relations:** `depends_on`, `draws_from` only (default `affected` relations).
-- **Result (exact):** **affected set = ∅ (empty).** The only inbound edges to the template
-  are `instantiates` (`…interview_20260213_01`, `…interview_20260213_02`), which is
-  **deferred and not a default affected relation**.
-- **Canonical source & provenance:** n/a (empty set); disclosure names the 2 non-traversed
-  `instantiates` edges.
+- **Expected seed resolution:** the ID resolves, but the document is **outside the active
+  engagement**. PR #89's projection *"include[s] only documents in that engagement by
+  default,"* and **no global-reference inclusion policy has been approved**.
+- **Allowed relations:** `depends_on`, `draws_from` (default) — *only if the seed were in scope*.
+- **Result (exact):** **`OUT_OF_SCOPE`** (computed by the oracle generator: seed
+  engagement `none` ∉ active `clienta_ddq126`). The default projection must **refuse**, or
+  require an explicit, authorized global-reference / cross-engagement inclusion. This
+  scenario is therefore **DEFERRED** pending an approved global-reference inclusion policy;
+  it deliberately does **not** freeze an in-engagement affected set.
+  *Secondary (relation-awareness, non-frozen):* even if an approved policy admitted the
+  reference, its only inbound edges are `instantiates` (`…interview_20260213_01`,
+  `…interview_20260213_02`) — deferred and **not** a default `affected` relation — so the
+  affected set would still be ∅ absent an explicit `--relations` override.
+- **Canonical source & provenance:** n/a (no in-scope traversal); the 2 inbound
+  `instantiates` edges are named for the secondary note only.
 - **Flagged exclusions:** none.
-- **Cross-engagement exclusions:** none.
-- **Truncation / hub disclosures:** disclosure: **2 `instantiates` edges present but not
-  traversed** (instantiates deferred); an explicit `--relations` override would be
-  required to include them.
-- **Current workflow & friction:** Obsidian's graph would show the template linked to both
-  interviews and imply (falsely) that editing the template "affects" them.
-- **Acceptance oracle:** empty affected set + disclosure of exactly 2 non-traversed
-  `instantiates` edges. Exact match.
-- **P0:** **Supports** — relation-aware reverse traversal prevents over-broad impact claims.
+- **Scope / cross-engagement exclusions:** the **seed itself is out of active-engagement
+  scope** (1 out-of-scope seed); no global-reference policy exists to admit it.
+- **Truncation / hub disclosures:** n/a.
+- **Current workflow & friction:** Obsidian/Dataview apply no engagement scope, so a
+  reference template is queried globally and its `instantiates` backlinks read as impact.
+- **Acceptance oracle:** seed reported `OUT_OF_SCOPE` (engagement `none` ∉ active) →
+  refusal / authorized-override-required; deterministic. The relation-awareness sub-oracle
+  (empty affected under default relations, even if admitted) is recorded but **DEFERRED**,
+  not frozen.
+- **P0:** **Supports** — it exercises the active-engagement scope boundary (a P0
+  prerequisite) and surfaces global-reference inclusion as an **unapproved policy** rather
+  than silently assuming it.
 
 <a id="gt-xcut-01"></a>
 ### GT-XCUT-01 — active-engagement resolver refusal
@@ -567,24 +592,41 @@ illustrative-fixture (`<engagement>/<type>/<id>.md`). Oracles are deterministic 
 
 ## Verification of oracles
 
-Because traversal correctness must be deterministic and these oracles were derived by
-hand, every `explain` / `path` / `affected` / cross-cutting oracle was **independently
-recomputed** from the fixture adjacency by three parallel checkers and reconciled against
-the drafted claims.
+Traversal correctness must be deterministic, so the gold oracles are **computed by a
+standalone, dependency-free generator** —
+[`tests/validation/tier4_graph_traversal_demand_oracles.py`](../../tests/validation/tier4_graph_traversal_demand_oracles.py)
+— **not** asserted by hand. It encodes the fixture adjacency and the traversal rules and
+prints every scenario's exact set / path / refusal. Re-run it with:
 
-- **13 of 14** oracles reconciled as **MATCH** on first pass.
-- **1 correction** (**GT-EXP-02**): the draft claimed the daily digest `draws_from` the
-  flagged customer-refs note; the digest's `draws_from` targets are
-  `{market-sizing, investment-thesis, valuation, risk-memo, synergy-memo, ops-memo}` and do
-  **not** include customer-refs. The corrected oracle shows customer-refs with exactly one
-  incoming edge (`draws_from`←valuation).
-- **2 accounting refinements** (GT-AFF-02, GT-AFF-03): flagged/digest exclusions are now
-  reported at the **node level** (the single flagged digest node `…digest_20260218_daily`),
-  which is both cleaner and corrects an understatement in the GT-AFF-03 draft (the digest
-  node is excluded while expanding `valuation`, not only at the seed).
+```
+python3 tests/validation/tier4_graph_traversal_demand_oracles.py
+```
 
-This verification exercises the **method** only. It confirms the oracles are internally
-consistent and deterministic; it says nothing about real-world demand.
+Its verbatim output is preserved as the auditable receipt in the
+[session log](tier4_graph_traversal_demand_session_log.md#oracle-generator-receipt); the
+oracles in this report are transcribed from that output. (The script is validation
+evidence, not runtime code — see [No runtime implementation performed](#no-runtime-implementation-performed).)
+
+**Correction history (honest).** An earlier pass used three parallel LLM checkers that were
+handed the *drafted* claims to confirm. That design anchored on the draft: it caught one
+edge error and refined exclusion accounting, but it **missed two oracle defects** that
+maintainer review later found. All are now fixed and match the generator's output:
+
+- **GT-EXP-02** (caught in the LLM pass): the draft claimed the daily digest `draws_from`
+  the flagged customer-refs note; it does not, so customer-refs has exactly one incoming
+  edge (`draws_from`←valuation).
+- **GT-AFF-02** (missed; found in review): the draft **dropped the hub node**
+  (`investment-thesis`) from the affected set. Hub suppression stops *onward expansion*; it
+  does not remove the hub, which is itself a direct dependent of the seed. The set is
+  `{investment-thesis, valuation, final-deck}`, and only **4** dependents
+  (risk/synergy/ops/steerco memos) are uniquely hidden — not the 6 total hub neighbors.
+- **GT-AFF-04** (missed; found in review): the draft assumed an unscoped `ref_` document
+  resolves inside the active engagement, which PR #89 does not authorize. It is now a
+  scope-refusal / **DEFERRED** scenario.
+
+The lesson: "all reconciled" was premature under an LLM-confirmation design. The computed
+generator is the authoritative, re-runnable oracle source; this verification exercises the
+**method** only and says nothing about real-world demand.
 
 ## Aggregate threshold results
 
@@ -593,8 +635,8 @@ a **frozen gold set on an approved corpus**. Neither exists here, so:
 
 | Threshold (PR #89) | Result | Why |
 |---|---|---|
-| Scope & identity invariants: 100% | **NOT EVALUATED** | No traversal implementation to exercise; no approved corpus. Scenarios GT-EXP-03, GT-PATH-02/03, GT-XCUT-01/02 **define** the gold identity/scope oracles a future run must hit at 100%. |
-| Traversal correctness: ≥ 90% | **NOT EVALUATED** | Same. GT-PATH-01/02/03 and GT-AFF-01–04 **freeze** the exact directed-path and affected-set oracles; all were internally verified as deterministic. |
+| Scope & identity invariants: 100% | **NOT EVALUATED** | No traversal implementation to exercise; no approved corpus. Scenarios GT-EXP-03, GT-PATH-02/03, GT-AFF-04, GT-XCUT-01/02 **define** the gold identity/scope oracles (exact-ID resolution, ambiguity refusal, out-of-scope-seed refusal, cross-engagement exclusion) a future run must hit at 100%. |
+| Traversal correctness: ≥ 90% | **NOT EVALUATED** | Same. GT-PATH-01/02/03 and GT-AFF-01–03 **freeze** the exact directed-path and affected-set oracles (GT-AFF-04 is a scope-refusal, DEFERRED); all are **computed** by the deterministic oracle generator, not asserted. |
 | Explanation completeness: 100% | **NOT EVALUATED** | Same. GT-EXP-01/02/04 and GT-XCUT-02 **specify** the required per-node/per-edge fields (canonical source, edge class, direction, trust posture, exclusion/truncation disclosures). |
 
 **Method-readiness (assessed, and distinct from the gate):** the scenario template is
@@ -608,7 +650,8 @@ exist**. This is *not* a threshold pass.
 - **Exercised on fixtures:** `depends_on`, `draws_from` (directed + reverse),
   `impacts` (as incoming context in explain), `supersedes` (version lineage + invalid
   cycle), `relates_to` (cross-engagement + cross-client), `instantiates` (deferred,
-  excluded from default `affected`). All six v1 relations plus the deferred `instantiates`
+  excluded from default `affected`). All **five** v1-governed relations (`depends_on`,
+  `draws_from`, `impacts`, `relates_to`, `supersedes`) plus the deferred `instantiates`
   appear.
 - **Edge-class coverage gap:** only `human-authored` and `digest-aggregation` edge classes
   are exercised. `proposal-flow promotion` and `legacy_or_unattributed` cannot be
@@ -691,11 +734,18 @@ directed `graph path` + bounded `graph affected` — still no implementation.
 
 ## No runtime implementation performed
 
-This run changed **no** runtime code, schema, test, or configuration. The only file changes
-are the four `docs/validation/tier4_graph_traversal_demand_*.md` artifacts and Ontos-generated
-metadata (`Ontos_Context_Map.md`, and the `ontos log` session record). No `folio/` module,
-no `tests/` file, and no schema was created or edited. No graph projection, command, cache,
-proposal overlay, or entity-traversal code was written. Explicitly out-of-scope items
+This run implemented **no** graph runtime code, command, schema, cache, proposal overlay,
+or entity-traversal feature. The file changes are: the four
+`docs/validation/tier4_graph_traversal_demand_*.md` artifacts; Ontos-generated metadata
+(`Ontos_Context_Map.md`, `AGENTS.md`, the `ontos log` session record); and one standalone
+**validation-evidence** script,
+[`tests/validation/tier4_graph_traversal_demand_oracles.py`](../../tests/validation/tier4_graph_traversal_demand_oracles.py).
+That script is **not** part of the `folio` package, implements no product feature, is
+**not** collected by pytest (no `test_` prefix; it sits beside the repo's existing
+validation tooling such as `tests/validation/build_corpus.py`), and imports only the
+standard library — it exists solely to compute the gold oracles deterministically. No
+`folio/` module, no product test, and no schema was created or edited. No graph projection,
+command, cache, proposal overlay, or entity-traversal code was written. Explicitly out-of-scope items
 (`folio graph query`, semantic retrieval, proposal overlays, structured-evidence migration,
 entity nodes / FR-805, persistent graph files, incremental caching, graph databases,
 MCP/agent integrations, communities/centrality) were neither implemented nor recommended for

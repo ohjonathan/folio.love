@@ -53,21 +53,27 @@ oracles against an approved corpus.
 
 ## Impacts
 
-- Adds four `docs/validation/tier4_graph_traversal_demand_*.md` artifacts and
-  regenerated Ontos metadata (`Ontos_Context_Map.md`, `AGENTS.md`, this log).
-- No runtime behavior changes; no `folio/`, `tests/`, schema, or config files touched.
-- Committed locally on the feature branch (SHA reported to the operator). The intended draft PR was not opened: `git push` is
-  blocked by the tenant git-guard control (public repo outside the `mckinsey` org) and the
-  bypass was not used per operator decision; push + PR are a manual follow-up. Re-running
-  the demand gate requires an approved real-engagement corpus (7-item checklist in the report).
+- Adds four `docs/validation/tier4_graph_traversal_demand_*.md` artifacts, one standalone
+  validation-evidence oracle script (`tests/validation/tier4_graph_traversal_demand_oracles.py`,
+  not pytest-collected, stdlib-only), and regenerated Ontos metadata
+  (`Ontos_Context_Map.md`, `AGENTS.md`, this log).
+- No `folio/` runtime module, product test, schema, or config changed; no product behavior changes.
+- Round 1: `git push` was blocked by the tenant git-guard control (public repo), so the
+  branch was committed locally pending a manual decision. Round 2: the repo was made
+  private, the branch was pushed, and draft PR #90 was opened; maintainer review returned
+  six findings (2×P1 oracle fixes, 2×P2, 2×P3), all addressed. Re-running the demand gate
+  requires an approved real-engagement corpus (7-item checklist in the report).
 
 ## Testing
 
+- Oracles **computed** deterministically by `tests/validation/tier4_graph_traversal_demand_oracles.py`
+  (exit 0); verbatim output preserved as an auditable receipt in the session log. Round-1
+  LLM-confirmation verification anchored on the draft and missed two P1 oracle defects
+  (GT-AFF-02 hub membership, GT-AFF-04 scope), which review caught and round 2 corrected.
 - `ontos doctor`: 7 passed, 0 failed, 5 (pre-existing) warnings.
-- `ontos map --sync-agents`: regenerated map + synced AGENTS.md; 533 docs; no new
-  validation warnings on the four artifacts.
+- `ontos map --sync-agents`: regenerated map + synced AGENTS.md; no new validation warnings
+  on the artifacts.
 - `git diff --check`: clean (no whitespace/conflict markers).
 - Markdown links/anchors: all cross-doc links, the PRD `#fr-812…` anchor, and every
   intra-doc fragment resolve.
-- Oracle verification: 13/14 MATCH on first pass; GT-EXP-02 corrected; re-reconciled.
-- Path/secret/runtime scan: no home-path leak, no secrets, no runtime-file changes.
+- Path/secret/runtime scan: no home-path leak, no secrets, no `folio/` or product-test changes.

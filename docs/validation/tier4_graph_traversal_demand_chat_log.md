@@ -100,6 +100,27 @@ presenting a falsely clean narrative.
   push decision; no security control was circumvented. No GitHub issue was created, closed, or
   modified.
 
+## Post-review corrections (round 2)
+
+After the repo was made **private**, the operator pushed the branch and draft **PR #90** was
+opened. Maintainer review returned **"request changes"** with six findings; all were
+addressed (details in the session log Addendum). The important, non-flattering ones:
+
+- **Two P1 oracle errors slipped past round-1 verification.** GT-AFF-02 wrongly removed the
+  hub node (`investment-thesis`) from the affected set (hub suppression stops onward
+  expansion; it does not delete the hub, which is itself a direct dependent), and GT-AFF-04
+  assumed an unscoped `ref_` document resolves inside the active engagement — a scope policy
+  PR #89 does not authorize. Root cause: round-1 verification handed the *drafted* claims to
+  LLM checkers to **confirm**, so it anchored on the draft rather than computing independently.
+- **Fix:** oracles are now **computed** by a deterministic generator
+  (`tests/validation/tier4_graph_traversal_demand_oracles.py`) whose verbatim output is
+  preserved as an auditable receipt. GT-AFF-02 corrected to `{investment-thesis, valuation,
+  final-deck}` (4 uniquely-hidden dependents); GT-AFF-04 reframed as a scope-refusal /
+  DEFERRED scenario; GT-PATH-01 alternate count fixed to 2; relation count corrected to five
+  v1 relations; publishing receipt appended.
+- The `NOT EVALUATED` verdict and the no-runtime-implementation boundary were unaffected and
+  remain correct.
+
 ## Unresolved questions carried forward
 
 1. Do real operators repeatedly ask these questions, and are they materially awkward on real
