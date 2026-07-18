@@ -37,7 +37,7 @@ sanitized to the workspace root. No credentials or client content appear.
 | 8 | `git submodule status` / `cat .gitmodules` / `ls -la .llm-dev/framework` | 0 | `.llm-dev/framework` submodule **uninitialized** (`-94f7a0bc…`, empty directory); URL `github.com/ohjonathan/llm-dev-framework.git`. |
 | 9 | Write `docs/validation/tier4_graph_traversal_demand_prompt.md` | N/A | Prompt artifact authored (task spec). |
 | 10 | `git diff --stat` / `git status --short` | 0 | ` M Ontos_Context_Map.md`; `?? …_prompt.md`. |
-| 11 | Oracle-verification workflow (3 parallel independent checkers recompute affected/path/explain+xcut from fixture adjacency) | 0 | Completed; 0 agent errors. **13/14 MATCH**; **GT-EXP-02 MISMATCH** found + corrected; 2 exclusion-accounting refinements (GT-AFF-02/03). See [Failure analysis](#failure-analysis). |
+| 11 | Oracle-verification workflow (3 parallel LLM checkers **confirm** drafted affected/path/explain+xcut oracles — see caveat) | 0 | Completed, 0 agent errors; reported "13/14 MATCH" and corrected GT-EXP-02, but this pass **anchored on the draft** and missed P1 defects later found in review. **Superseded** by the deterministic generator (round 2/3). See [Failure analysis](#failure-analysis). |
 | 12 | Write `docs/validation/tier4_graph_traversal_demand_report.md` | N/A | Report authored with 22-doc synthetic fixture corpus + 14 verified scenarios; verdict `NOT EVALUATED`. |
 | 13 | Write `docs/validation/tier4_graph_traversal_demand_chat_log.md` | N/A | Platform-exception chat-log record authored. |
 | 14 | Link/anchor verification (cross-doc links; PRD `#fr-812…` anchor; target-file existence; report fragments vs. `<a id>`/headings) | 0 | All cross-doc links resolve; PRD heading `#### FR-812: Relation-Schema Validation` → anchor matches; every `#…` fragment satisfied by an `<a id>` or heading. |
@@ -160,6 +160,7 @@ active engagement = clienta_ddq126; hub threshold = 5
   inbound edges (none are dependency relations): [('instantiates', '01'), ('instantiates', '02')]
 
 [GT-PATH-01] path(final-deck -> market-sizing)
+  scope: OK
     final-deck -> investment-thesis -> market-sizing
     final-deck -> valuation -> market-sizing
     final-deck -> valuation -> investment-thesis -> market-sizing
@@ -168,12 +169,16 @@ active engagement = clienta_ddq126; hub threshold = 5
   alternate_path_count: 2
 
 [GT-PATH-02] path(market-sizing -> final-deck)
+  scope: OK
   total_path_count: 0
   result: NO DIRECTED PATH
 
-[GT-PATH-03] path(final-deck -> growth225 tam)  [cross-engagement]
-  in_scope_path_count: 0
-  target_engagement: clienta_growth225
+[GT-PATH-03] path(final-deck -> growth225 tam)  [cross-engagement endpoint]
+  scope: OUT_OF_SCOPE
+  out_of_scope_endpoints: ['tam']
+  out_of_scope_engagements: ['clienta_growth225']
+  robustness: ungated paths WITH forbidden edge: [['final-deck', 'tam']]
+  robustness: gated result WITH forbidden edge: OUT_OF_SCOPE
 
 [GT-EXP-01] explain(investment-thesis)
   outgoing: [('depends_on', 'engagement'), ('draws_from', 'market-sizing'), ('relates_to', 'market-hypothesis')]
@@ -228,3 +233,18 @@ active engagement = clienta_ddq126; hub threshold = 5
 No `folio/` runtime module, product test, schema, or config was changed in round 2; the
 only additions are the oracle script and documentation edits. Demand gate remains
 `NOT EVALUATED`.
+
+### Round-3 maintainer review response
+
+A second review ("request changes") found one remaining scope-oracle defect plus stale
+handoff summaries. Resolution:
+
+| # | Sev | Finding | Resolution |
+|---|---|---|---|
+| R3-1 | P1 | GT-PATH-03 did not actually verify cross-engagement exclusion — `directed_paths` exempted the endpoint `b` from scope filtering, so zero paths was an accident of the fixture, not the scope gate. | Added an **endpoint scope gate** to `directed_paths`: an out-of-scope endpoint returns `OUT_OF_SCOPE` before traversal. Added a **negative-control** in the generator — with a direct forbidden edge `final-deck →(draws_from) growth225-tam`, the ungated search returns the forbidden path while the gated query still returns `OUT_OF_SCOPE`. Receipt regenerated; GT-PATH-03 oracle updated. |
+| R3-2 | P2 | Handoff summaries stale — Ontos-log "independently re-verified by three parallel checkers", chat-log/report "13/14", and the PR description ("no `tests/` files changed") predated the generator. | Corrected the Ontos-log Key Decisions, the chat-log round-1 note, the report executive summary, and the session-log Seq 11 wording to reflect the **computed generator** and the validation-script addition; updated the PR #90 description to drop the "13/14"/"no tests" account. |
+
+CI at round-3 entry: both jobs (Python 3.10, 3.13) green; generator compiles and runs;
+`git diff --check` clean; demand verdict unchanged (`NOT EVALUATED`); no GitHub comments or
+issue changes posted. No `folio/` runtime module, product test, schema, or config changed in
+round 3.

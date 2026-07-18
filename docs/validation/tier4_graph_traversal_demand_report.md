@@ -30,9 +30,10 @@ What this run **does** deliver is a complete, reusable demand-validation package
 a clearly-labeled **synthetic fixture corpus**, **14 representative scenarios**
 (4 `explain`, 3 directed `path`, 4 `affected`, 3 cross-cutting) with **exact,
 deterministic gold oracles**, and an explicit evidence inventory of what an
-approved corpus must supply to re-run the gate. Every traversal oracle was
-independently recomputed from the fixture adjacency and reconciled; one drafting
-error was caught and corrected during verification (see
+approved corpus must supply to re-run the gate. Every traversal oracle is **computed**
+by a deterministic generator (not hand-asserted); maintainer review of the first draft
+found and corrected defects in the hub-membership, cross-engagement-scope, and
+endpoint-scope oracles, which the generator now reproduces and guards (see
 [Verification of oracles](#verification-of-oracles)).
 
 Because the demand gate is `NOT EVALUATED`, this report makes **no `GO` / `NO-GO`
@@ -150,7 +151,7 @@ synthetic frontmatter carries no writer provenance. See
 | [GT-EXP-04](#gt-exp-04) | explain | draft-deck | Show a single supersedes backlink | **Weakens** |
 | [GT-PATH-01](#gt-path-01) | path (directed) | final-deck → market-sizing | Directed provenance chain deck → evidence | Supports |
 | [GT-PATH-02](#gt-path-02) | path (directed) | market-sizing → final-deck | No reverse/causal path is fabricated | Supports |
-| [GT-PATH-03](#gt-path-03) | path (cross-eng) | final-deck → growth225 tam | Cross-engagement target excluded | Supports |
+| [GT-PATH-03](#gt-path-03) | path (cross-eng) | final-deck → growth225 tam | Cross-engagement endpoint refused by the scope gate | Supports |
 | [GT-AFF-01](#gt-aff-01) | affected | valuation | One-hop downstream impact | **Weakens** |
 | [GT-AFF-02](#gt-aff-02) | affected (hub) | market-sizing | Blast radius with hub suppression | Supports |
 | [GT-AFF-03](#gt-aff-03) | affected (flagged seed) | customer-refs | Downstream impact of a flagged input | Supports |
@@ -342,7 +343,7 @@ illustrative-fixture (`<engagement>/<type>/<id>.md`). Oracles are deterministic 
 - **P0:** **Supports** — directional correctness is a headline gate and a current failure mode.
 
 <a id="gt-path-03"></a>
-### GT-PATH-03 — cross-engagement path exclusion
+### GT-PATH-03 — cross-engagement endpoint refused by the scope gate
 
 - **Operator question / job:** "Path from this DD deck to the growth engagement's TAM
   evidence." — an operator conflating two engagements for the same client.
@@ -351,25 +352,38 @@ illustrative-fixture (`<engagement>/<type>/<id>.md`). Oracles are deterministic 
 - **Corpus & engagement:** FIXTURE, active `clienta_ddq126`.
 - **Seeds:** `a = …deliverable_20260301_final-deck` (ddq126),
   `b = clienta_growth225_evidence_20250410_tam` (growth225).
-- **Expected seed resolution:** `a` resolves in-scope; `b` resolves but is
-  **out of the active engagement**.
-- **Allowed relations:** `depends_on`, `draws_from` (directed), scoped to active engagement.
-- **Result (exact):** **No in-scope directed path.** Traversal from `a` stays within
-  `clienta_ddq126` and never reaches a `growth225` node. Disclosure: **1 cross-engagement
-  node excluded** (`b`). The only inter-engagement link,
-  `investment-thesis ↔(relates_to) growth225 market-hypothesis`, is not a dependency and
-  is not traversed.
-- **Canonical source & provenance:** n/a (empty in-scope path); disclosure names the
-  excluded engagement `clienta_growth225`.
+- **Expected seed resolution:** `a` resolves in-scope; `b` resolves but is **out of the
+  active engagement**, so the **endpoint scope gate fires before traversal**.
+- **Allowed relations:** `depends_on`, `draws_from` (directed) — only after both endpoints
+  pass the scope gate.
+- **Result (exact):** **`OUT_OF_SCOPE`.** The endpoint `b` is in `clienta_growth225`, not
+  the active engagement, so the query is **refused** (not "no path found"); an explicit
+  authorized cross-engagement override would be required. Disclosure: **1 out-of-scope
+  endpoint** (`b`, engagement `clienta_growth225`).
+- **Robustness (why this is a real scope test, not an accident of the fixture):** the
+  reviewer correctly noted that an earlier version returned zero paths only because no
+  dependency edge reached `b`, leaving the endpoint un-gated. The oracle generator now
+  applies an endpoint scope gate **and** proves it with a negative control: adding a
+  *direct* cross-engagement edge `final-deck →(draws_from) growth225-tam` makes the
+  **ungated** search return the forbidden path `final-deck → growth225-tam`, while the
+  **gated** query still returns `OUT_OF_SCOPE`. The refusal comes from the scope gate, not
+  from the absence of an edge.
+- **Canonical source & provenance:** n/a (no traversal — refused at the gate); disclosure
+  names the out-of-scope endpoint and engagement `clienta_growth225`. (The
+  `investment-thesis ↔(relates_to) growth225 market-hypothesis` link is a non-dependency
+  edge and is never traversed regardless.)
 - **Flagged exclusions:** none.
-- **Cross-engagement exclusions:** **1** (`b`); cross-engagement traversal would require
-  an explicit authorized override.
+- **Cross-engagement exclusions:** **1 out-of-scope endpoint** (`b`); cross-engagement
+  traversal would require an explicit authorized override.
 - **Truncation / hub disclosures:** none.
 - **Current workflow & friction:** nothing in Obsidian/Dataview/ripgrep enforces
   engagement scope; a global search spans every client vault at once.
-- **Acceptance oracle:** empty in-scope path + "1 cross-engagement node excluded
-  (clienta_growth225)"; no growth225 node appears. Counts toward the zero-cross-engagement-leakage invariant.
-- **P0:** **Supports** — scope enforcement is a P0 prerequisite (the shared active-engagement resolver).
+- **Acceptance oracle:** `OUT_OF_SCOPE` with the out-of-scope endpoint + engagement named
+  (`clienta_growth225`); **no** growth225 node is traversed even when a direct forbidden
+  edge exists (negative control); deterministic. Counts toward the
+  zero-cross-engagement-leakage invariant.
+- **P0:** **Supports** — endpoint scope enforcement is a P0 prerequisite (the shared
+  active-engagement resolver).
 
 <a id="gt-aff-01"></a>
 ### GT-AFF-01 — one-hop downstream (weakener)

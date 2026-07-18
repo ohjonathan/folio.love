@@ -173,27 +173,39 @@ def affected(seed, active_eng, hub_threshold=HUB_THRESHOLD):
             "excluded_digest": ex_digest, "excluded_flagged": ex_flagged, "excluded_xeng": ex_xeng}
 
 
-def directed_paths(a, b, active_eng):
-    """All simple directed paths a->...->b over dependency edges, with default exclusions."""
+def _enumerate_paths(a, b, active_eng, edges):
+    """Simple directed dependency paths a->...->b with NON-ENDPOINT transit exclusion
+    (flagged / digest / cross-engagement). No endpoint gate — used both by the gated
+    query and by the robustness negative-control."""
     paths = []
 
     def dfs(node, trail):
         if node == b:
             paths.append(list(trail)); return
-        for (s, r, t) in EDGES:
+        for (s, r, t) in edges:
             if s != node or r not in DD:
                 continue
             if t in trail:
                 continue
-            # exclude non-endpoint transit: flagged / digest / cross-engagement
-            if t != b:
-                if flagged(t) or is_digest(t) or eng(t) != active_eng:
-                    continue
+            if t != b and (flagged(t) or is_digest(t) or eng(t) != active_eng):
+                continue
             dfs(t, trail + [t])
 
     dfs(a, [a])
     paths.sort(key=lambda p: (len(p), p))
     return paths
+
+
+def directed_paths(a, b, active_eng, edges=EDGES, allow_cross=False):
+    """Directed path query with an ENDPOINT scope gate: if either endpoint is outside the
+    active engagement, refuse with OUT_OF_SCOPE unless cross-engagement is explicitly
+    authorized. This is what makes GT-PATH-03 a genuine scope-exclusion test rather than an
+    accident of the fixture having no path to the endpoint."""
+    oos = [n for n in (a, b) if eng(n) != active_eng]
+    if oos and not allow_cross:
+        return {"scope": "OUT_OF_SCOPE", "oos_endpoints": oos,
+                "oos_engagements": sorted({eng(n) for n in oos})}
+    return {"scope": "OK", "paths": _enumerate_paths(a, b, active_eng, edges)}
 
 
 def explain(node):
@@ -254,9 +266,14 @@ def main():
     ins = [(r_, s) for (r_, s) in explain("ref_dd-interview-guide-template")[1]]
     _p("inbound edges (none are dependency relations)", [(rl, short(s)) for rl, s in ins])
 
+    FINAL = "clienta_ddq126_deliverable_20260301_final-deck"
+    MS = "clienta_ddq126_evidence_20260210_market-sizing"
+    TAM = "clienta_growth225_evidence_20250410_tam"
+
     print("\n[GT-PATH-01] path(final-deck -> market-sizing)")
-    ps = directed_paths("clienta_ddq126_deliverable_20260301_final-deck",
-                         "clienta_ddq126_evidence_20260210_market-sizing", ENG_A)
+    r = directed_paths(FINAL, MS, ENG_A)
+    _p("scope", r["scope"])
+    ps = r["paths"]
     for p in ps:
         print("   ", " -> ".join(short(x) for x in p))
     _p("total_path_count", len(ps))
@@ -264,16 +281,23 @@ def main():
     _p("alternate_path_count", max(0, len(ps) - 1))
 
     print("\n[GT-PATH-02] path(market-sizing -> final-deck)")
-    ps = directed_paths("clienta_ddq126_evidence_20260210_market-sizing",
-                        "clienta_ddq126_deliverable_20260301_final-deck", ENG_A)
-    _p("total_path_count", len(ps))
-    _p("result", "NO DIRECTED PATH" if not ps else [[short(x) for x in p] for p in ps])
+    r = directed_paths(MS, FINAL, ENG_A)
+    _p("scope", r["scope"])
+    _p("total_path_count", len(r["paths"]))
+    _p("result", "NO DIRECTED PATH" if not r["paths"] else [[short(x) for x in p] for p in r["paths"]])
 
-    print("\n[GT-PATH-03] path(final-deck -> growth225 tam)  [cross-engagement]")
-    ps = directed_paths("clienta_ddq126_deliverable_20260301_final-deck",
-                        "clienta_growth225_evidence_20250410_tam", ENG_A)
-    _p("in_scope_path_count", len(ps))
-    _p("target_engagement", eng("clienta_growth225_evidence_20250410_tam"))
+    print("\n[GT-PATH-03] path(final-deck -> growth225 tam)  [cross-engagement endpoint]")
+    r = directed_paths(FINAL, TAM, ENG_A)
+    _p("scope", r["scope"])
+    _p("out_of_scope_endpoints", [short(x) for x in r.get("oos_endpoints", [])])
+    _p("out_of_scope_engagements", r.get("oos_engagements"))
+    # robustness: prove the refusal is the scope gate, not the absence of an edge
+    forbidden = (FINAL, "draws_from", TAM)  # a DIRECT cross-engagement dependency edge
+    demo_edges = EDGES + [forbidden]
+    ungated = _enumerate_paths(FINAL, TAM, ENG_A, demo_edges)
+    gated = directed_paths(FINAL, TAM, ENG_A, demo_edges)
+    _p("robustness: ungated paths WITH forbidden edge", [[short(x) for x in p] for p in ungated])
+    _p("robustness: gated result WITH forbidden edge", gated["scope"])
 
     print("\n[GT-EXP-01] explain(investment-thesis)")
     out, inc = explain("clienta_ddq126_analysis_20260215_investment-thesis")

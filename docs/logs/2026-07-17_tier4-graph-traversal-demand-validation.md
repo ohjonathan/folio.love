@@ -35,8 +35,12 @@ oracles against an approved corpus.
   SYNTHETIC and never counted as demand evidence.
 - **14 scenarios (4 explain / 3 path / 4 affected / 3 cross-cutting)**, covering all
   nine required categories, with two deliberate weakener scenarios.
-- **Deterministic oracles independently re-verified** by three parallel checkers;
-  one drafting error (GT-EXP-02) and two accounting refinements were caught and fixed.
+- **Deterministic oracles computed** by a standalone generator
+  (`tests/validation/tier4_graph_traversal_demand_oracles.py`), not hand-asserted; its
+  verbatim output is preserved as a receipt. An earlier LLM-confirmation pass anchored on
+  the draft and **missed** two P1 defects (GT-AFF-02 hub membership, GT-AFF-04 scope) that
+  review caught; a subsequent review also caught a cross-engagement endpoint-gate defect
+  (GT-PATH-03). All are fixed and reproduced by the generator.
 - **Feature branch, not worktree** (checkout was clean on `main`).
 - **`scripts/llm-dev doctor` failure recorded, not worked around** — the
   `.llm-dev/framework` submodule is uninitialized; the external repo was not pulled

@@ -80,11 +80,14 @@ presenting a falsely clean narrative.
   via the completion notification. Rather than rely on a partially-visible design, the
   corpus and oracles were re-derived directly from the ontology and then independently
   re-verified. No design content was fabricated from the missing portion.
-- **Oracle error caught in verification (GT-EXP-02).** The first draft claimed the flagged
-  daily digest `draws_from` the flagged customer-refs note. Independent recomputation showed
-  the digest's `draws_from` targets do not include customer-refs; the oracle was corrected to
-  a single incoming edge. Two further exclusion-accounting statements (GT-AFF-02, GT-AFF-03)
-  were refined to node-level counts. 13/14 oracles matched on first pass.
+- **Oracle error caught in round-1 verification (GT-EXP-02).** The first draft claimed the
+  flagged daily digest `draws_from` the flagged customer-refs note; it does not, so the
+  oracle was corrected to a single incoming edge. **Caveat (do not read this as success):**
+  round-1 verification *confirmed the drafted claims* rather than computing them, so it
+  anchored on the draft. It reported "13/14 matched", but later maintainer review found P1
+  oracle defects it had missed (hub membership, `ref_` scope, and the cross-engagement
+  endpoint gate). See [Post-review corrections](#post-review-corrections-round-2); oracles
+  are now computed by the deterministic generator.
 
 ## Validation outcome communicated
 
