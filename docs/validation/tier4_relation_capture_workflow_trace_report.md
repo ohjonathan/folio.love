@@ -140,7 +140,7 @@ The controls answer "why can a relation appear in real data where the target fie
 ### `depends_on`
 - **Primary: `WORKFLOW ADOPTION GAP`** (confidence: **high**). The `folio analysis init --depends-on` writer and the graph validators exist and are reachable, but the `analysis`/`deliverable` doc types that carry the field are never created in the pre-curation vaults, so the writer is never invoked.
 - **Contributing: `WRITER PRESENT BUT UNREACHABLE`** (automatic path; high) — the promotion writer (links.py:420) supports it, but no producer emits proposals (enrich.py:972; deferral in enrich_spec §5.3), so the automatic route is inert.
-- **Contributing: `MANUAL-YAML-ONLY` / `TEMPLATE GAP` / `WRITER PRESENT BUT UNDOCUMENTED`** (high) — outside `analysis init` the only route is hand-edited YAML; no template prompts it; README omits the `analysis init` options and misstates that enrich proposes it.
+- **Contributing: `TEMPLATE GAP` / `WRITER PRESENT BUT UNDOCUMENTED`** (high) — no template prompts it, and README omits the `analysis init` relation options while misstating that enrich proposes it. **`MANUAL-YAML-ONLY` does _not_ apply to `depends_on` in general**: `folio analysis init --depends-on` ([analysis_docs.py:163](../../folio/analysis_docs.py)) writes it into canonical frontmatter with **no YAML editing**. `MANUAL-YAML-ONLY` is narrowed to the **`deliverable` carrier type only**, for which no dedicated CLI creation command was found (see Limitations); the `analysis` carrier type has a CLI authoring surface.
 - **`REAL-DEMAND UNKNOWN`** is preserved (see decision boundary).
 - **Not** `WRITER ABSENT` (writer exists) and **not** `SCHEMA OR VALIDATION BLOCKER` (schema/parser/validators all accept it).
 
