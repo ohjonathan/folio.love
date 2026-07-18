@@ -1,5 +1,5 @@
 {
- "_note": "Sanitized aliased extract of a REAL Folio corpus for demand-validation method testing. Contains only opaque aliases (E##/C##/D####) and structural attributes. No real ids, titles, relations, names, or client identifiers. The corpus itself is never committed.",
+ "_note": "Sanitized aliased extract of a REAL Folio corpus for demand-validation method testing. Contains only opaque aliases (E##/C##/D####) and structural attributes; no real ids, titles, relations, names, or client identifiers; the corpus itself is never committed. SCOPE: `aggregate` reports FULL-CORPUS counts (575 nodes; 11 populated relation edges = 10 impacts + 1 supersedes, of which `unresolved_targets` point outside the resolvable node set). `nodes`/`edges` are the RESOLVED, scenario-relevant SUBSET actually exercised by the validator (16 nodes; 10 edges = 9 resolved impacts + 1 supersedes); the 1 corpus impacts edge with an unresolved target is intentionally omitted here. Reconciliation: len(edges) == sum(aggregate.edges_by_relation) - aggregate.unresolved_targets == 10; the validator asserts this cross-check.",
  "aggregate": {
   "clients": [
    "C01",
@@ -16,6 +16,9 @@
    "impacts": 10,
    "supersedes": 1
   },
+  "corpus_edges_total": 11,
+  "unresolved_targets": 1,
+  "edges_in_fixture_resolved_subset": 10,
   "engagements": [
    "E01",
    "E02"

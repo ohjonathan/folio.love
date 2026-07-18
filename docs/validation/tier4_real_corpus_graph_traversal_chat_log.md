@@ -46,7 +46,7 @@ literal corpus path and would require redaction before any sharing.
   full 578-doc library. Relation extraction was cross-checked three ways
   (parser, independent column-0 sequence scan, raw token grep).
 - **Self-checking validator (upgrade over PR #90).** The prior oracle only
-  *printed*; this validator asserts 21 invariants and `sys.exit(1)` on violation,
+  *printed*; this validator asserts 22 invariants and `sys.exit(1)` on violation,
   with a negative control (scope gate ≠ edge-absence) and a labelled synthetic
   control graph to prove the traversal/hub/exclusion code on topology the real
   corpus lacks.

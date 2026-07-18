@@ -224,9 +224,12 @@ verdict.
 **Method + code correctness proven independently.** The deterministic,
 standard-library-only validator
 [`tests/validation/tier4_real_corpus_graph_traversal_oracles.py`](../../tests/validation/tier4_real_corpus_graph_traversal_oracles.py)
-computes gold outputs over the committed aliased fixture and **self-checks 21
+computes gold outputs over the committed aliased fixture and **self-checks 22
 invariants, exiting non-zero on any violation** (the upgrade over PR #90's
-print-only oracle). Because the real corpus has 0 dependency edges, the
+print-only oracle). One invariant reconciles the fixture's full-corpus
+`aggregate` scope against its resolved `nodes`/`edges` subset
+(`len(edges) == corpus_edges − unresolved_targets`), so the corpus-scope counts
+cannot silently diverge from the edges actually exercised. Because the real corpus has 0 dependency edges, the
 traversal / hub-suppression / digest+flag-exclusion *code* is proven on a small,
 clearly-labelled **synthetic control graph** (not counted as real evidence), and
 a **negative control** proves the cross-engagement refusal comes from the scope

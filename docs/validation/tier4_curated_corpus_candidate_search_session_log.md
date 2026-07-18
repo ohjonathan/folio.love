@@ -27,7 +27,7 @@ IDs, titles, or excerpts appear here — only sanitized aggregates.
 | 4 | `scripts/llm-dev doctor` | rc=1 (expected; framework submodule not checked out) |
 | 5 | **Phase 2** — `profile_vault.py $CORPUS_ROOT CAND-00` | rc=0; recomputed corrected Stanza aggregates |
 | 6 | Correct 6 Stanza artifacts (total reconciliation, evidence summary, wording, trust denominators, framing) | edited report + chat log |
-| 7 | Re-run validator `tests/validation/tier4_real_corpus_graph_traversal_oracles.py` ×2 | rc=0; **21/21 invariants**; deterministic (diff identical) |
+| 7 | Re-run validator `tests/validation/tier4_real_corpus_graph_traversal_oracles.py` ×2 | rc=0; **22/22 invariants**; deterministic (diff identical) |
 | 8 | Tampered-fixture negative test (D0572 engagement E01) | **rc=1**, 4 invariants failed (as designed) |
 | 9 | `git diff --check`; per-file redaction scan (6 Stanza files) | clean; 0 sensitive hits per file |
 | 10 | **Phase 3** — `find $SEARCH_ROOT -name folio.yaml -o -name registry.json` (excludes applied) | 14 marker files → raw paths to `$SCRATCH` temp |

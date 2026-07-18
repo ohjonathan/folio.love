@@ -41,7 +41,7 @@ repository root. `$SCRATCH` = the session scratchpad (outside git).
 | 17 | `python3 $SCRATCH/confirm_relations.py` (present vs populated) | rc=0 — populated: impacts 10 (8 docs), supersedes 1; deps 0 |
 | 18 | Search authorization + operator-question evidence (corpus filename patterns; `folio.love` grep) | none found (only prior PR #90 package + entity docs named "retention"/"nda") |
 | 19 | `python3 $SCRATCH/build_fixture.py` | rc=0 — wrote sanitized aliased `fixture.json` (16 nodes, 10 edges) |
-| 20 | `python3 $SCRATCH/tier4_real_corpus_graph_traversal_oracles.py` | **rc=0 — 21/21 invariants pass** |
+| 20 | `python3 $SCRATCH/tier4_real_corpus_graph_traversal_oracles.py` | **rc=0 — 22/22 invariants pass** (incl. fixture-scope reconciliation added in PR #91 review) |
 | 21 | Determinism: run twice, `diff` | identical |
 | 22 | Self-check negative test: tampered fixture (`D0572` engagement E02→E01) | **rc=1**, 4 invariants failed (as designed) |
 | 23 | folio CLI availability (`python3 -c "import folio"`); corpus `.obsidian`/Dataview presence | folio importable; `.obsidian` absent; no Dataview |
@@ -98,15 +98,23 @@ active engagement = E01 | hub threshold = 5 (synthetic control only)
 
 -- corpus aggregate profile (from committed fixture) --
   clients                                    ["C01", "C02", "C03", "C04", "C05"]
+  corpus_edges_total                         11
   dependency_edges_depends_on_plus_draws_from 0
   digest_documents                           0
   documents_total                            575
   duplicate_title_groups                     6
   edges_by_relation                          {"impacts": 10, "supersedes": 1}
+  edges_in_fixture_resolved_subset           10
   engagements                                ["E01", "E02"]
   flagged_documents                          116
   review_status                              {"clean": 28, "flagged": 116}
   types                                      {"correspondence": 3, "diagram": 212, "entity": 219, "evidence": 16, "interaction": 125}
+  unresolved_targets                         1
+
+-- FIXTURE SCOPE: aggregate=full corpus (11 edges, 1 unresolved target(s)); nodes/edges=resolved subset (10 edges) --
+
+-- SYNTHETIC CONTROLS (labelled; prove method code; NOT real evidence) --
+  [see invariant results below]
 
 -- REAL-CORPUS SCENARIOS (aliased; defensible subset only) --
   GT-R-EXP-01 explain D0214: exists=True review_status=flagged outgoing=0 incoming=0
@@ -120,6 +128,7 @@ active engagement = E01 | hub threshold = 5 (synthetic control only)
   GT-R-XCUT-02 relation-awareness D0243: impacts_out=2 but affected(dep)=0 (impacts not a dependency edge)
 
 -- INVARIANT RESULTS --
+  [PASS] Fixture scope reconciliation: len(edges) == corpus_edges - unresolved_targets
   [PASS] SYN affected hub-suppression set
   [PASS] SYN hub retained in-set
   [PASS] SYN hidden-behind-hub = 6
@@ -142,7 +151,7 @@ active engagement = E01 | hub threshold = 5 (synthetic control only)
   [PASS] GT-R-XCUT-02 impacts disclosed in explain but excluded from dependency traversal
   [PASS] Determinism: identical outputs across two runs
 
-invariants: 21 passed / 0 failed
+invariants: 22 passed / 0 failed
 ```
 
 ## Final handoff boundary

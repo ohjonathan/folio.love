@@ -207,6 +207,19 @@ def run():
         P("  %-42s %s" % (k, json.dumps(fx["aggregate"][k], sort_keys=True)))
     P("")
 
+    # ---------- FIXTURE SCOPE CONSISTENCY (addresses PR #91 review) ----------
+    # `aggregate` is full-corpus scope; `nodes`/`edges` are the resolved subset.
+    # Reconcile the two so the corpus-scope impacts count (incl. unresolved
+    # targets) cannot silently diverge from the resolved edges the validator runs.
+    agg = fx["aggregate"]
+    corpus_edges = sum(agg["edges_by_relation"].values())
+    unresolved = agg.get("unresolved_targets", 0)
+    P("-- FIXTURE SCOPE: aggregate=full corpus (%d edges, %d unresolved target(s)); nodes/edges=resolved subset (%d edges) --"
+      % (corpus_edges, unresolved, len(gr.e)))
+    ck("Fixture scope reconciliation: len(edges) == corpus_edges - unresolved_targets",
+       len(gr.e) == corpus_edges - unresolved, "%d == %d - %d" % (len(gr.e), corpus_edges, unresolved))
+    P("")
+
     # ---------- SYNTHETIC CONTROLS (prove the code) ----------
     P("-- SYNTHETIC CONTROLS (labelled; prove method code; NOT real evidence) --")
     aff = affected(gs, "SYN_SEED", "SYN_A")
