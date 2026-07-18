@@ -5,7 +5,7 @@ status: complete
 event_type: exploration
 source: codex
 branch: codex/graphify-lessons-report
-created: '2026-07-16'
+created: 2026-07-16
 concepts:
   - graph_projection
   - graph_query
@@ -14,7 +14,7 @@ concepts:
   - github_pr
 ---
 
-# graphify-lessons-report-and-pr
+# Graphify Lessons Report and PR
 
 ## Goal
 
