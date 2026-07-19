@@ -25,20 +25,20 @@ Loaded: `ontos_context_map`, `doc_02_product_requirements_document`,
 | 0.fallback-auth | user | complete | manifest `provider_limited_review_exception` | Controlling prompt authorized the documented provider-limited fallback contract; strict P3 uncertified; PR review is the human gate | 2026-07-18 |
 | -A.source | claude-opus | complete | `docs/validation/folio-document-graph-operations-v1-7-0/pre_a_proposal.md` | Proposal restates the frozen PR #89 direction and accepted demand risk | 2026-07-18 |
 | -A.proposal | claude-sonnet | complete | `docs/validation/folio-document-graph-operations-v1-7-0/pre_a_proposal_review.md` | Verdict: Proceed to Phase A; warning-only provider-limited evidence | 2026-07-18 |
-| A | claude-opus | complete | `docs/validation/folio-document-graph-operations-v1-7-0/phase_a_spec.md`; `docs/specs/v1.7.0_folio_document_graph_operations_spec.md` | Spec v1.0 reconciles the normative contract with current source and the 14 Tier-4 oracles | 2026-07-18 |
-| B.1 | review board | pending | `review-board/*-B.1-*.md` | Independent Claude-family peer/alignment/adversarial/product seats (provider-limited) | |
-| B.2 | review board | pending | `review-board/*-B.2-*.md` | Re-review after blocker closure | |
-| B.3 | claude-opus | pending | `*_B.3_canonical_verdict.md` | Canonical design verdict; no preserved blockers | |
-| C | claude-opus | pending | Manifest-scoped runtime + tests | `graph_scope`/`graph_projection`/`graph_queries`, cli/doctor edits, version bump | |
-| D.1 | claude-opus | pending | `d1_local_review.md` | Local contract review | |
-| D.2 | review board | pending | `review-board/*-D.2-*.md` | Independent Claude-family four-seat review of the runnable diff | |
-| D.3 | claude-opus | pending | `*_D.3_canonical_verdict.md` | Canonical implementation verdict; no preserved blockers | |
-| D.4 | claude-opus | pending | `d4_fix_summary.md` | Fixes for every blocker + required should-fix | |
-| D.5 | review board | pending | `review-board/*-D.5-*-verifier.md` | Three verifier seats (claude-sonnet countable; codex/gemini discharged) | |
-| D.6 | claude-opus | pending | `d6_final_approval.md` | Final approval after gates + full suite; draft-PR-only | |
-| E | claude-opus | pending | `phase_e_retro.md` | Retrospective | |
-| validation | claude-opus | pending | `docs/validation/tier1_v1_7_0_document_graph_operations_{report,session_log,chat_log,prompt}.md` | Mandatory validation quartet | |
-| handoff | claude-opus | pending | Draft PR for `feature/folio-document-graph-operations-v1-7-0` | No merge, tag, publish, or Issue #92 close | |
+| A | claude-opus | complete | `docs/validation/folio-document-graph-operations-v1-7-0/phase_a_spec.md`; `docs/specs/v1.7.0_folio_document_graph_operations_spec.md` | Spec v1.1 reconciles the normative contract with current source and the 14 Tier-4 oracles (§13 B.1 consolidation) | 2026-07-18 |
+| B.1 | review board | complete | `review-board/*-B.1-*.md` | Four independent Claude-family seats; all "Request changes"; convergent findings (candidate sort, alt-count, cycle normalization, cross-client leak, exclusion precedence) | 2026-07-18 |
+| B.2 | review board | complete | `review-board/*-B.2-*.md` | Re-review of spec v1.1 §13; all four seats Approve | 2026-07-18 |
+| B.3 | claude-opus | complete | `*_B.3_canonical_verdict.md` | Approve for implementation; no preserved blockers | 2026-07-18 |
+| C | claude-opus | complete | `graph_scope.py`/`graph_projection.py`/`graph_queries.py`, graph.py + cli.py, version 1.7.0 | All 14 gold oracles reproduced; focused suite green | 2026-07-18 |
+| D.1 | claude-opus | complete | `d1_local_review.md` | Local contract review; Approve for D.2 | 2026-07-18 |
+| D.2 | review board | complete | `review-board/*-D.2-*.md` | Four independent seats; FOUR genuine blockers found (digest-endpoint, frontmatter-authoritative scope, aggregation double-count, corrupt-registry) | 2026-07-18 |
+| D.3 | claude-opus | complete | `*_D.3_canonical_verdict.md` | Approve for draft PR; no preserved blockers | 2026-07-18 |
+| D.4 | claude-opus | complete | `d4_fix_summary.md` | All four blockers + should-fixes fixed and regression-tested; full suite 2481 passed | 2026-07-18 |
+| D.5 | review board | complete | `review-board/*-D.5-*-verifier.md` | Three verifier sessions confirmed the fixes with direct-run evidence | 2026-07-18 |
+| D.6 | claude-opus | complete | `d6_final_approval.md` | Code gate PASS; gate-preflight 18/18; lifecycle provider-limited INCOMPLETE (expected); draft-PR-only approval | 2026-07-18 |
+| E | claude-opus | complete | `phase_e_retro.md` | Retrospective captured | 2026-07-18 |
+| validation | claude-opus | complete | `docs/validation/tier1_v1_7_0_document_graph_operations_{report,session_log,chat_log,prompt}.md` | Mandatory validation quartet complete | 2026-07-18 |
+| handoff | claude-opus | review-ready | Draft PR #94 for `feature/folio-document-graph-operations-v1-7-0` (base `main`) | gate-preflight --all 18/18 PASS; verify-lifecycle provider-limited INCOMPLETE (disclosed); no merge, tag, publish, or Issue #92 close; maintainer review is the gate | 2026-07-18 |
 
 ## Phase 0 scope audit
 
