@@ -84,6 +84,19 @@ def test_recompute_fingerprint_prunes_when_empty():
     assert "graph" not in fm.get("_llm_metadata", {})
 
 
+def test_recompute_tolerates_malformed_registry_row():
+    # A present-but-malformed registry row (missing required RegistryEntry
+    # fields) must be skipped, never crash with a raw TypeError.
+    fm = {"draws_from": ["good", "bad"]}
+    reg = {"decks": {
+        "good": {"id": "good", "title": "Good", "markdown_path": "g.md", "deck_dir": "",
+                 "type": "evidence", "modified": "2026-01-01"},
+        "bad": {"id": "bad"},  # missing markdown_path/title/deck_dir
+    }}
+    la.recompute_graph_input_fingerprint(fm, reg)  # must not raise
+    assert fm["_llm_metadata"]["graph"]["input_fingerprint"].startswith("sha256:")
+
+
 def test_recompute_fingerprint_scalar_safe():
     # A legacy scalar draws_from must not be character-split.
     fm = {"draws_from": "onlytarget"}

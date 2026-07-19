@@ -24,7 +24,6 @@ import yaml
 
 from . import link_authoring as la
 from .config import FolioConfig
-from .enrich import _atomic_write_text
 from .envelope import CaptureError
 from .lock import LibraryLockError, library_lock
 from .output.diagram_notes import _parse_frontmatter_from_content
@@ -82,6 +81,22 @@ FLAGGED_NOTE = (
     "Note: this document is review_status: flagged; author edges from it with "
     "`folio links add ... --include-flagged`."
 )
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    """Atomic tmp-then-replace write that removes its temp file on failure so a
+    handled write error leaves no orphan `.tmp`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.replace(path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _now_iso() -> str:

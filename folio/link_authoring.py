@@ -268,7 +268,15 @@ def recompute_graph_input_fingerprint(fm: dict, registry_data: dict) -> None:
         return
 
     decks = registry_data.get("decks", {})
-    entries = [entry_from_dict(decks[t]) for t in unique if t in decks]
+    entries = []
+    for t in unique:
+        row = decks.get(t)
+        if not isinstance(row, dict):
+            continue  # dangling / malformed row -> treat as unresolvable (defensive)
+        try:
+            entries.append(entry_from_dict(row))
+        except (TypeError, ValueError, KeyError):
+            continue  # partially-malformed registry row -> skip, never crash
     fingerprint = compute_graph_input_fingerprint(entries)
 
     if not isinstance(llm_meta, dict):

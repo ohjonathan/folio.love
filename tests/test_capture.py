@@ -400,6 +400,49 @@ def test_lock_contention(tmp_path):
     assert ei.value.code == "lock_unavailable"
 
 
+def test_atomic_write_text_cleans_tmp_on_failure(tmp_path, monkeypatch):
+    target = tmp_path / "x.md"
+
+    def boom(self, dst):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    with pytest.raises(OSError):
+        capture._atomic_write_text(target, "content")
+    assert not (tmp_path / "x.md.tmp").exists()  # orphan cleaned up
+    assert not target.exists()
+
+
+def test_double_fault_manual_recovery(tmp_path, monkeypatch):
+    cfg, _, lib = build_library(tmp_path)
+    from folio.tracking import registry as registry_mod
+
+    monkeypatch.setattr(registry_mod, "save_registry", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    monkeypatch.setattr(capture, "_atomic_write_bytes",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("restore failed")))
+    with pytest.raises(CaptureError) as ei:
+        capture.add_relationship(cfg, "a_src", "ev_same", relation="draws_from", reason="r")
+    assert ei.value.code == "write_failed"
+    assert ei.value.extra.get("recovery") == "manual_required"
+
+
+def test_add_malformed_remaining_row_does_not_crash_json(tmp_path):
+    # A present-but-malformed registry row already listed in the source's
+    # canonical set must not crash the recompute during a valid new add.
+    cfg, cfg_path, lib = build_library(tmp_path)
+    fm = _fm(lib, A_SRC)
+    fm["draws_from"] = ["badrow"]
+    (lib / A_SRC).write_text("---\n" + yaml.dump(fm, sort_keys=False) + "---\n\nBody.\n")
+    reg = json.loads((lib / "registry.json").read_text())
+    reg["decks"]["badrow"] = {"id": "badrow"}  # malformed row, no markdown_path
+    (lib / "registry.json").write_text(json.dumps(reg))
+    r = _run(cfg_path, "links", "add", "a_src", "ctx_noeng", "--relation", "depends_on",
+             "--reason", "r", "--json")
+    assert r.exit_code == 0
+    env = json.loads(r.output)
+    assert env["ok"] is True  # valid envelope, no traceback
+
+
 def test_atomic_rollback_on_registry_failure(tmp_path, monkeypatch):
     cfg, _, lib = build_library(tmp_path)
     before = (lib / A_SRC).read_bytes()

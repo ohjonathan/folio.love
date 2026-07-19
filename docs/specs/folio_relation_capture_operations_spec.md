@@ -157,9 +157,12 @@ a Click parameter error (exit 2), not a domain error.
    no-op (`changed: false`); **no lock, no write, no receipt, no scope/flagged
    gate**. It must not rewrite or fabricate provenance and must not relabel a
    legacy or promoted edge as operator-authored.
-9. Scope gate (only for a genuinely new edge):
+9. Scope gate (only for a genuinely new edge; first matching condition wins):
    - A globally scoped `reference` target (no client, no engagement,
      `type: reference`) is allowed.
+   - A target with **no client scope at all** and not a global reference →
+     `target_unscoped` (it cannot be placed safely; evaluated before the
+     cross-client comparison so a `None` client is never miscategorized).
    - `target.client != source.client` → `cross_client_forbidden` (always
      refused; the error message discloses only the operator-supplied `TARGET_ID`
      and the source scope — never the target's client, engagement, or title).
@@ -333,9 +336,10 @@ reused; otherwise it is minted via §8.1 using `authoring_source = removal_sourc
 (`"folio links remove"`). Receipt cleanup on removal is scoped by the exact
 `(relation, target_id)` pair — never by `target_id` alone — so removing one
 relation to a target never strips an unrelated relation's receipt to the same
-target. The list is kept sorted by `(removed_at, relationship_id)`; ties (same
-timestamp) are broken deterministically by a stable sort preserving append
-order.
+target. The list is kept sorted by the composite key
+`(removed_at, relationship_id)`; a `removed_at` tie is broken deterministically
+by `relationship_id` (a stable content hash), so the ordering is reproducible
+regardless of append order.
 
 A no-op removal appends **no** record.
 
@@ -414,10 +418,14 @@ schema bump.
 
 `result` includes at least: the source or created document id; the relation and
 target (for link commands); `changed`; the resulting origin (or
-`previous_origin` for `remove`) where applicable; a scope disclosure
-(`result.scope`, one of the string values `in_engagement`, `cross_engagement`,
-`same_client_context`, `global_reference`); and the output path as a
-**library-relative** path. Absolute paths are never emitted —
+`previous_origin` for `remove`) where applicable; a scope disclosure; and the output path as a
+**library-relative** path. For the link commands (`links.add` / `links.remove`)
+`result.scope` is the per-edge scope classification, one of `in_engagement`,
+`cross_engagement`, `same_client_context`, `global_reference` (or `null` on a
+`remove`, which is repair-capable and does not scope-gate). For the init
+commands (`analysis.init` / `deliverable.init`), which create a document with
+possibly several targets rather than one edge, `result.scope` is instead the
+created document's own scope, formatted `<client>/<engagement>`. Absolute paths are never emitted —
 neither in `result` **nor** in `error.message` (containment / write errors name
 only library-relative paths or ids).
 

@@ -63,3 +63,51 @@ def test_rollback_unlinks_created_doc_on_registry_failure(tmp_path, monkeypatch)
     assert ei.value.code == "write_failed"
     # The created document was unlinked; no orphan file remains.
     assert not any(lib.rglob("*deliverable*/*.md"))
+
+
+def _seed_targets(lib):
+    import json
+    def note(rel, fm):
+        p = lib / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("---\n" + yaml.dump(fm, sort_keys=False) + "---\n\nBody.\n")
+    note("ClientA/e1/evidence/ev.md", {"id": "ev", "title": "Ev", "type": "evidence",
+         "client": "ClientA", "engagement": "e1", "review_status": "active", "modified": "2026-07-01"})
+    note("ClientA/e2/evidence/ce.md", {"id": "ce", "title": "CE", "type": "evidence",
+         "client": "ClientA", "engagement": "e2", "review_status": "active", "modified": "2026-07-01"})
+    note("ClientB/e9/evidence/x.md", {"id": "xc", "title": "X", "type": "evidence",
+         "client": "ClientB", "engagement": "e9", "review_status": "active", "modified": "2026-07-01"})
+    decks = {
+        "ev": {"id": "ev", "title": "Ev", "markdown_path": "ClientA/e1/evidence/ev.md",
+               "deck_dir": "ClientA/e1/evidence", "type": "evidence", "client": "ClientA",
+               "engagement": "e1", "review_status": "active", "modified": "2026-07-01"},
+        "ce": {"id": "ce", "title": "CE", "markdown_path": "ClientA/e2/evidence/ce.md",
+               "deck_dir": "ClientA/e2/evidence", "type": "evidence", "client": "ClientA",
+               "engagement": "e2", "review_status": "active", "modified": "2026-07-01"},
+        "xc": {"id": "xc", "title": "X", "markdown_path": "ClientB/e9/evidence/x.md",
+               "deck_dir": "ClientB/e9/evidence", "type": "evidence", "client": "ClientB",
+               "engagement": "e9", "review_status": "active", "modified": "2026-07-01"},
+    }
+    (lib / "registry.json").write_text(json.dumps({"_schema_version": 2, "updated_at": "x", "decks": decks}))
+
+
+def test_analysis_init_refuses_cross_client_target(tmp_path):
+    from folio.analysis_docs import create_analysis_document
+    cfg, lib = _cfg(tmp_path)
+    _seed_targets(lib)
+    # create_analysis_document maps CaptureError scope refusals to ValueError.
+    with pytest.raises(ValueError) as ei:
+        create_analysis_document(cfg, subtype="synthesis", title="Bad", client="ClientA",
+                                 engagement="e1", draws_from=["xc"])
+    assert "cross-client" in str(ei.value).lower()
+    assert "ClientB" not in str(ei.value)
+
+
+def test_init_refuses_cross_engagement_target_with_redirect(tmp_path):
+    cfg, lib = _cfg(tmp_path)
+    _seed_targets(lib)
+    with pytest.raises(CaptureError) as ei:
+        create_deliverable_document(cfg, subtype="deck", title="X", client="ClientA",
+                                    engagement="e1", draws_from=["ce"])
+    assert ei.value.code == "cross_engagement_requires_opt_in"
+    assert "folio links add --cross-engagement" in ei.value.message

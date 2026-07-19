@@ -21,7 +21,7 @@ from typing import Optional
 from . import link_authoring as la
 from . import links
 from .config import FolioConfig
-from .enrich import _atomic_write_text, _replace_frontmatter
+from .enrich import _replace_frontmatter
 from .envelope import CaptureError
 from .lock import LibraryLockError, library_lock
 from .output.diagram_notes import _parse_frontmatter_from_content
@@ -220,9 +220,10 @@ def _flagged_gate(source_fm: dict, target_meta: dict, *, include_flagged: bool) 
             which.append("source")
         if target_flagged:
             which.append("target")
+        verb = "are" if len(which) > 1 else "is"
         raise CaptureError(
             "flagged_input_requires_opt_in",
-            f"{' and '.join(which)} is flagged (review_status: flagged); pass "
+            f"{' and '.join(which)} {verb} flagged (review_status: flagged); pass "
             f"--include-flagged to author this relation.",
         )
 
@@ -231,10 +232,33 @@ def _flagged_gate(source_fm: dict, target_meta: dict, *, include_flagged: bool) 
 # Atomic document + registry transaction with byte-snapshot rollback
 # --------------------------------------------------------------------------- #
 
+def _atomic_write_text(path: Path, content: str) -> None:
+    """Atomic tmp-then-replace write that cleans up its temp file on failure so a
+    handled write error leaves no orphan `.tmp` (byte-identical invariant)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.replace(path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     tmp_path = path.with_suffix(path.suffix + ".rollback.tmp")
-    tmp_path.write_bytes(data)
-    tmp_path.replace(path)
+    try:
+        tmp_path.write_bytes(data)
+        tmp_path.replace(path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _apply_write(source_md: Path, new_content: str, registry_path: Path,
@@ -330,6 +354,14 @@ def add_relationship(config: FolioConfig, source_id: str, target_id: str, *,
             registry_data = _load_registry_or_raise(registry_path)
             entry = _require_source_entry(registry_data, source_id)
             source_md, content, fm = _read_source_doc(library_root, entry, source_id)
+
+            # Re-check target existence under the lock (close the pre-lock window).
+            if target_id not in registry_data.get("decks", {}):
+                raise CaptureError(
+                    "target_not_found",
+                    f"target id '{target_id}' is not registered (exact registered "
+                    f"ids only; no title matching).",
+                )
 
             # Collapse to no-op if a concurrent writer already added the edge.
             if (relation, target_id) in links.canonical_relationship_targets(fm):
