@@ -169,6 +169,14 @@ def _is_publish(s):
     return str(s.get("uses", "")).startswith("pypa/gh-action-pypi-publish")
 
 
+def _is_sha_verify(s):
+    return "git rev-parse HEAD" in str(s.get("run", ""))
+
+
+def _is_setup_python(s):
+    return str(s.get("uses", "")).startswith("actions/setup-python")
+
+
 def _resolve_step(wf):
     return _find(_steps(wf), lambda s: s.get("id") == "resolve")
 
@@ -237,9 +245,33 @@ def test_run_name_shows_requested_tag(wf):
     assert "github.event.inputs.tag" in wf["run-name"]
 
 
-def test_checkout_targets_resolved_tag_not_default_ref(wf):
+def test_checkout_uses_immutable_event_commit_not_mutable_tag(wf):
     checkout = _find(_steps(wf), _is_checkout)
-    assert checkout["with"]["ref"] == "refs/tags/${{ steps.resolve.outputs.tag }}"
+    ref = checkout["with"]["ref"]
+    # Build the exact commit captured in the event, not the re-resolvable tag name.
+    assert ref == "${{ github.sha }}"
+    assert "refs/tags/" not in ref
+    assert "steps.resolve.outputs.tag" not in ref
+    assert "ref_name" not in ref
+
+
+def test_sha_verification_runs_immediately_after_checkout_before_everything(wf):
+    steps = _steps(wf)
+    checkout_i = _index(steps, _is_checkout)
+    sha_i = _index(steps, _is_sha_verify)
+    setup_i = _index(steps, _is_setup_python)
+    guard_i = _index(steps, _is_guard)
+    install_i = _index(steps, _is_install)
+    build_i = _index(steps, _is_build)
+    publish_i = _index(steps, _is_publish)
+    # Immediately after checkout, and before setup / guard / install / build / publish.
+    assert sha_i == checkout_i + 1
+    assert sha_i < setup_i < guard_i < install_i < build_i < publish_i
+
+
+def test_sha_verification_inspects_github_sha_as_env(wf):
+    step = _find(_steps(wf), _is_sha_verify)
+    assert step["env"]["EXPECTED_SHA"] == "${{ github.sha }}"
 
 
 def test_guard_is_wired_to_resolved_tag(wf):
@@ -258,15 +290,14 @@ def test_version_guard_runs_before_tooling_build_and_publish(wf):
     assert resolve_i < checkout_i < guard_i < install_i < build_i < publish_i
 
 
-def test_build_and_publish_cannot_run_after_validation_failure(wf):
+def test_no_step_can_run_after_a_validation_failure(wf):
     steps = _steps(wf)
-    resolve = _resolve_step(wf)
-    guard = _find(steps, _is_guard)
-    # The ref-identity/format resolver and the version guard must not soft-fail.
-    assert resolve.get("continue-on-error") is not True
-    assert guard.get("continue-on-error") is not True
-    # Nothing downstream may re-enable itself after a failed validation step.
-    for step in (_find(steps, _is_checkout), _find(steps, _is_build), _find(steps, _is_publish)):
+    # No validation step (ref/format resolver, SHA verification, version guard) may
+    # soft-fail.
+    for validator in (_resolve_step(wf), _find(steps, _is_sha_verify), _find(steps, _is_guard)):
+        assert validator.get("continue-on-error") is not True
+    # No step anywhere may re-enable itself after an upstream failure.
+    for step in steps:
         cond = str(step.get("if", ""))
         assert "always()" not in cond
         assert "failure()" not in cond
@@ -367,6 +398,48 @@ def test_tag_push_resolution_still_valid(wf, tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert "tag=v1.8.0" in out
+
+
+@requires_bash
+def test_sha_verification_passes_on_match_and_fails_on_mismatch(wf, tmp_path):
+    """Execute the actual SHA-verification shell against a real git HEAD."""
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is required")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    subprocess.run([git, "init", "-q"], cwd=repo, check=True, env=git_env)
+    subprocess.run(
+        [git, "commit", "-q", "--allow-empty", "-m", "init"], cwd=repo, check=True, env=git_env
+    )
+    head = subprocess.run(
+        [git, "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True, env=git_env
+    ).stdout.strip()
+
+    script = _find(_steps(wf), _is_sha_verify)["run"]
+
+    def run(expected_sha):
+        return subprocess.run(
+            [BASH, "-c", script],
+            cwd=repo,
+            env={
+                "PATH": os.environ.get("PATH", ""),
+                "EXPECTED_SHA": expected_sha,
+                "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            },
+            capture_output=True,
+            text=True,
+        )
+
+    assert run(head).returncode == 0
+    assert run("0" * 40).returncode != 0
 
 
 @pytest.mark.parametrize("path", [PUBLISH_YML, TESTS_YML])

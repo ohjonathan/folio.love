@@ -90,12 +90,30 @@ jobs:
             echo "- Trigger: \`${EVENT_NAME}\` (workflow ref \`${REF}\`)"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Check out repository at the resolved tag
+      - name: Check out the immutable event commit
         uses: actions/checkout@v5
         with:
-          # Build explicitly from the tag, never the default branch. A nonexistent
-          # tag makes this step fail before any build or publication.
-          ref: "refs/tags/${{ steps.resolve.outputs.tag }}"
+          # Check out the exact commit captured in the tag-push / tag-pinned-dispatch
+          # event (github.sha), NOT the mutable tag name. Re-resolving refs/tags/<name>
+          # here would reopen a race: a force-moved tag could yield a HEAD that differs
+          # from the attested github.sha. github.sha is immutable for the life of the run.
+          ref: "${{ github.sha }}"
+
+      - name: Verify checked-out commit is the event commit
+        # Fail-closed defense-in-depth: prove HEAD is byte-for-byte the attested
+        # github.sha before any Python setup / install / build / publish. github.sha is
+        # passed as quoted env data.
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "${actual}" != "${EXPECTED_SHA}" ]; then
+            echo "::error::Checked-out HEAD '${actual}' does not match the event commit '${EXPECTED_SHA}'."
+            exit 1
+          fi
+          echo "Verified: HEAD ${actual} == event commit github.sha."
+          echo "- Built commit: \`${actual}\`" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -103,8 +121,9 @@ jobs:
           python-version: "3.13"
 
       - name: Verify tag matches package version
-        # Runs after checkout (reads the tag tree's pyproject.toml via stdlib tomllib)
-        # and before installing build tooling / building / publishing.
+        # Runs after the SHA-pinned checkout (reads that tree's pyproject.toml via
+        # stdlib tomllib) and before installing build tooling / building / publishing.
+        # Binds the validated ambient tag name to the version in the immutable commit.
         env:
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
         run: python .github/scripts/check_release_tag.py

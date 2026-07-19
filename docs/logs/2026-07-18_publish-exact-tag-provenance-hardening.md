@@ -65,13 +65,17 @@ silently built from the default branch instead of the release tag.
      passed only as **data** via env vars / action inputs (never interpolated into
      shell); the bash pre-filter uses an anchored `[[ =~ ]]` match that also rejects
      newline injection into `GITHUB_OUTPUT`.
-   - `actions/checkout` explicitly checks out `refs/tags/<resolved-tag>` (a
-     nonexistent tag fails here, before build); `contents: read` is preserved for the
-     private repo.
-   - A new `.github/scripts/check_release_tag.py` reads the version from the checked
-     out tag tree's `pyproject.toml` via stdlib `tomllib` and exits non-zero unless
-     `resolved_tag == "v" + version`. It runs after checkout and before installing
-     build tooling / building / invoking `pypa/gh-action-pypi-publish`.
+   - `actions/checkout` checks out the **immutable event commit `${{ github.sha }}`**,
+     not the mutable tag name. Re-resolving `refs/tags/<name>` would reopen a race: a
+     force-moved tag could yield a HEAD differing from the attested `github.sha`.
+     `contents: read` is preserved for the private repo.
+   - Immediately after checkout (and before Python setup / install / build / publish),
+     a fail-closed step compares `git rev-parse HEAD` byte-for-byte with
+     `${{ github.sha }}` (passed as quoted env data) and fails on any difference.
+   - A new `.github/scripts/check_release_tag.py` reads the version from the
+     **SHA-pinned checked-out tree's** `pyproject.toml` via stdlib `tomllib` and exits
+     non-zero unless `resolved_tag == "v" + version`. It runs after the SHA check and
+     before installing build tooling / building / invoking `pypa/gh-action-pypi-publish`.
    - Per-tag `concurrency` (`group: publish-<tag>`, `cancel-in-progress: false`)
      prevents simultaneous publication of the same tag without cancelling an
      in-progress run. Permissions stay least-privilege (`contents: read`,
@@ -94,19 +98,31 @@ silently built from the default branch instead of the release tag.
 
 ## Consequences
 
-- Future publications bind **both** provenance dimensions to the same tag:
-  **(a) build inputs** — `actions/checkout` fetches `refs/tags/<tag>` and the
-  `tomllib` guard requires the tagged tree's version to equal the tag; and
-  **(b) ambient workflow/OIDC identity** — a tag-push runs with
-  `github.ref = refs/tags/<tag>` inherently, and a `workflow_dispatch` is refused
-  unless it was launched on that same tag (`--ref <tag>`). Only when both are tied to
-  the same tag is provenance fully bound; the initial PR #96 commit secured (a) alone,
-  and this correction adds (b). A tag/version mismatch, a branch-like/empty/malformed
-  input, a different-tag dispatch, or a nonexistent tag fails before any build or upload.
+- Future publications bind **all four** identities to one tag, in a chain that must
+  agree end-to-end before build or publish:
+  1. **tag-name / ref identity** — `github.ref_type == tag`, `github.ref == refs/tags/<tag>`,
+     `github.ref_name == <tag>` (tag-push inherently; `workflow_dispatch` refused
+     unless launched with `--ref <tag>` matching the `tag` input);
+  2. **immutable event commit identity** — `github.sha`, captured when the event was
+     created and constant for the run; `actions/checkout` builds this SHA, not the
+     re-resolvable tag name;
+  3. **checked-out commit identity** — `git rev-parse HEAD` is verified byte-for-byte
+     equal to `github.sha` immediately after checkout;
+  4. **package-version identity** — the SHA-pinned tree's `pyproject.toml` version must
+     equal the validated tag minus its `v`.
+  The invariant is: **ambient tag identity → captured `github.sha` → checked-out HEAD →
+  `pyproject` version**. Provenance is only fully bound because all four agree; the PR #96
+  commits added them in sequence (build inputs → ambient OIDC ref → immutable commit).
+  A tag/version mismatch, a branch-like/empty/malformed input, a different-tag dispatch,
+  a nonexistent tag, or a HEAD≠`github.sha` all fail before any build or upload.
 - **Known limitation (fail-closed, intended):** because the guard executes from the
-  checked-out tag tree, dispatching a tag cut *before* this change (e.g. `v1.7.0`,
-  whose tree lacks `.github/scripts/check_release_tag.py`) fails at the guard step.
-  Republishing pre-guard tags is out of scope and forbidden, so this is desirable.
+  checked-out tree, dispatching a tag cut *before* this change (e.g. `v1.7.0`, whose
+  tree lacks `.github/scripts/check_release_tag.py` and whose workflow predates the
+  `tag` input) cannot publish through this gate. Republishing pre-guard tags is out of
+  scope and forbidden, so this is desirable.
+- The residual tag-force-move race is eliminated *within a run* by pinning to
+  `github.sha`; a durable tag-protection ruleset (blocking tag force-moves org-side)
+  remains a recommended defense-in-depth outside this workflow's control.
 - Pre-release tags must match the exact `pyproject` version string (no PEP 440
   normalization); this is the strictest, most auditable interpretation of "exact tag".
 - `v1.7.0` remains unchanged: tag still targets `9aa805e`, PyPI `1.7.0` still present
@@ -114,16 +130,19 @@ silently built from the default branch instead of the release tag.
 
 ## Testing
 
-- New `tests/test_publish_workflow.py`: 38 tests — helper format/exact-match/exit-code
-  unit tests, parsed structural workflow-contract assertions, and ref-identity
-  behavioural tests that execute the actual resolver shell (dispatch from
-  `main`/other branch/wrong tag/empty input → fail; dispatch from the matching tag and
-  tag-push → resolve `tag=v1.8.0`). `tests/test_packaging.py` still passes. Full
-  credential-free suite: **2532 passed, 5 skipped** (pre-existing environment skips).
+- New `tests/test_publish_workflow.py`: 41 tests — helper format/exact-match/exit-code
+  unit tests, parsed structural workflow-contract assertions, and behavioural tests that
+  execute the actual step shells: the resolver ref-identity gate (dispatch from
+  `main`/other branch/wrong tag/empty input → fail; matching tag and tag-push → resolve
+  `tag=v1.8.0`) and the post-checkout SHA verification (HEAD==`github.sha` → pass;
+  mismatch → fail, run against a real throwaway git repo). Structural tests assert
+  checkout uses `${{ github.sha }}` (no `refs/tags/` re-resolution) and the SHA-verify
+  step runs immediately after checkout and before setup/install/build/publish.
+  `tests/test_packaging.py` still passes. Full credential-free suite:
+  **2535 passed, 5 skipped** (pre-existing environment skips).
 - Guard exercised end-to-end as the workflow runs it: match → exit 0; mismatch,
   branch-like, and empty → exit 1 with `::error::` messages. Resolver ref-identity gate
-  verified in bash: `workflow_dispatch` fails unless `github.ref_type=tag`,
-  `github.ref=refs/tags/<input>`, and `github.ref_name=<input>` all agree.
+  and SHA verification verified in bash.
 - `python -c "yaml.safe_load(...)"` on both workflow files parses cleanly; `actionlint`
   not installed → skipped (no dependency added). `git diff --check` clean;
   `scripts/llm-dev doctor` PASS; `ontos doctor` 0 failed. No workflow was dispatched
