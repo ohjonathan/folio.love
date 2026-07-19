@@ -23,7 +23,7 @@ folio organizes work in four tiers. Each tier builds on the ones below it:
 - **Tier 1 — Source capture.** `folio convert` turns PPTX/PDF decks into searchable Markdown with extracted text, image analysis, and frontmatter.
 - **Tier 2 — Interaction capture.** `folio ingest` takes meeting transcripts and expert-interview notes, tagging participants and extracting entity candidates.
 - **Tier 3 — Entity system.** `folio entities` manages a canonical registry of people, departments, systems, and processes, with CSV import for org charts and LLM-proposed soft matches for human review.
-- **Tier 4 — Discovery proposal layer.** `folio enrich` analyzes your library and proposes document-level relationships (`supersedes`, `impacts`, `draws_from`, `depends_on`). `folio links` surfaces those proposals for review; confirmed relationships become canonical frontmatter and feed a knowledge graph.
+- **Tier 4 — Discovery proposal layer.** `folio enrich` analyzes your library and proposes document-level relationships (`supersedes` and `impacts`). `folio links` surfaces those proposals for review; confirmed relationships become canonical frontmatter and feed a knowledge graph. The canonical dependency relations `depends_on` and `draws_from` are **operator-authored** — added and removed directly with `folio links add` / `folio links remove` (never auto-inferred), while `folio digest` automatically writes its aggregation `draws_from` edges.
 
 ### Tier 4 in depth
 
@@ -409,9 +409,20 @@ Notes above `L0` curation level or with `reviewed`/`overridden` review status ar
 
 ### `folio links`
 
-Review and manage document-level relationship proposals.
+Author canonical dependency relations directly, and review machine-proposed relationships.
 
 ```bash
+# Author a canonical dependency relation (operator-authored; exact registered ids only)
+#   Stored edge is always SOURCE --RELATION--> TARGET.
+folio links add SOURCE_ID TARGET_ID --relation depends_on --reason "sizing is scoped to the DDQ context"
+folio links add SOURCE_ID TARGET_ID --relation draws_from --reason "deck's sizing page is built from this analysis"
+folio links add SOURCE_ID TARGET_ID --relation draws_from --reason "..." --cross-engagement   # same client, other engagement
+folio links add SOURCE_ID TARGET_ID --relation draws_from --reason "..." --include-flagged      # an endpoint is review_status: flagged
+folio links add SOURCE_ID TARGET_ID --relation draws_from --reason "..." --json                 # deterministic JSON envelope
+
+# Remove a canonical dependency relation (repair-capable; missing edge is a no-op)
+folio links remove SOURCE_ID TARGET_ID --relation draws_from --reason "page removed from deck"
+
 # Review pending proposals
 folio links review                          # all scopes
 folio links review ClientA                  # scoped to a client
@@ -436,7 +447,9 @@ folio links reject-doc <doc_id>
 folio links confirm-doc <doc_id> --include-flagged
 ```
 
-`folio enrich` produces relationship proposals; `folio links` surfaces them for review. Each proposal includes source and target document IDs, a relation (`supersedes`, `impacts`, `draws_from`, `depends_on`), a confidence grade, the producer, and a rationale. Confirming a proposal writes the relationship into canonical frontmatter (`impacts: [...]`, `supersedes: ...`) and records a confirmation receipt under `_llm_metadata.links`; rejecting records a fingerprint so the same relationship never re-enters the review queue.
+`folio links add` / `folio links remove` are the direct operator path for the canonical dependency relations `depends_on` and `draws_from`. They take **exact registered document ids** (no title matching, unlike `graph explain/path/affected`), require a non-empty `--reason`, and record a truthful operator-authorship receipt under `_llm_metadata.links.authored_relationships` (never as a machine proposal). Adding an already-present edge is a successful idempotent no-op; removal is repair-capable (it can strip a dangling or cross-scope edge). Cross-client additions are always refused; same-client cross-engagement requires `--cross-engagement`; a flagged endpoint requires `--include-flagged`.
+
+`folio enrich` produces relationship *proposals* only for `supersedes` and `impacts`; `folio links review`/`confirm`/`reject` surface those for review. Each proposal includes source and target document IDs, a relation (`supersedes` or `impacts`), a confidence grade, the producer, and a rationale. Confirming a proposal writes the relationship into canonical frontmatter (`impacts: [...]`, `supersedes: ...`) and records a confirmation receipt under `_llm_metadata.links`; rejecting records a fingerprint so the same relationship never re-enters the review queue. `folio digest` automatically writes its aggregation `draws_from` edges. `depends_on` and `draws_from` are never auto-inferred by `enrich`.
 
 Proposals involving documents with `review_status: flagged` are excluded from all default surfaces (`review`, `status`, and bulk actions). Pass `--include-flagged` to inspect or act on them; the output annotates each with `(flagged: source)`, `(flagged: target)`, or `(flagged: source, target)` so operators see exactly which side is untrusted. When all pending proposals are filtered by trust-gating, surfaces disclose the excluded count rather than silently reporting empty.
 
@@ -483,6 +496,45 @@ folio context init --client "Acme" --engagement "Ops Sprint" --target ./custom/p
 
 Creates a structured `_context.md` with sections for client background, engagement snapshot, objectives, timeline, team, stakeholders, starting hypotheses, and risks. The document is registered at `L1` curation level and serves as the engagement anchor in the knowledge graph.
 
+### `folio analysis init`
+
+Create a source-less managed analysis document, optionally wiring its canonical dependency relations at creation.
+
+```bash
+folio analysis init synthesis --title "Growth Synthesis" --client "Acme" --engagement "DD Q1 2026"
+
+# Wire relations at creation (directional; exact registered ids; repeatable):
+#   --depends-on ID  ->  THIS analysis --depends_on--> ID (context it needs)
+#   --draws-from ID  ->  THIS analysis --draws_from--> ID (evidence/input it uses)
+folio analysis init synthesis --title "Growth Synthesis" --client "Acme" --engagement "DD Q1 2026" \
+  --depends-on acme_ddq126_context_engagement --draws-from acme_ddq126_evidence_market-map --json
+```
+
+Subtypes: `hypothesis`, `issue_tree`, `synthesis`, `framework_application`, `digest`. The document is created `status: active`, `curation_level: L1`, `review_status: flagged`, `authority: analyzed`. Each supplied relation is recorded as an operator-authorship receipt (`authoring_source: folio analysis init`) and shows as `operator_authored` in the graph. Because the new document is `flagged`, authoring further edges *from* it with `folio links add` requires `--include-flagged`.
+
+### `folio deliverable init`
+
+Create a source-less managed deliverable document with a subtype-appropriate DRAFT scaffold.
+
+```bash
+folio deliverable init deck --title "Final Deck" --client "Acme" --engagement "DD Q1 2026" \
+  --draws-from acme_ddq126_analysis_growth-synthesis
+folio deliverable init memo --title "Board Memo" --client "Acme" --engagement "DD Q1 2026" \
+  --authority aligned --json
+```
+
+Subtypes: `deck`, `memo`, `model`, `recommendation`. Created `status: active`, `curation_level: L1`, `review_status: flagged` (`deliverable_requires_review`), default `authority: captured` (a higher authority requires an explicit `--authority`). The scaffold opens with a "DRAFT — not approved/complete" banner; the command never implies the deliverable is finished. Supplied relations are recorded as `operator_authored` receipts. Cross-client targets are always refused; same-client cross-engagement targets are refused at init (create the document, then use `folio links add --cross-engagement`).
+
+### Normal relation-capture workflow
+
+```
+analysis init / deliverable init      # create a managed document (relations optional)
+      → links add / links remove       # author or repair canonical dependency edges
+      → graph explain <id>             # one-hop context, with operator_authored origin + authorship identity
+      → graph path <src> <tgt>         # directed dependency path
+      → graph affected <upstream-id>   # bounded reverse impact set
+```
+
 ### `folio graph`
 
 Read-only queries over the canonical document graph. `graph status` and `graph doctor` report health; the v1.7.0 query operations below build a clean in-memory directed projection of canonical frontmatter on **every** invocation and never write a graph, cache, index, or sidecar.
@@ -506,7 +558,7 @@ folio graph affected <id-or-title> [--scope CLIENT/ENGAGEMENT] [--relation depen
 
 `explain` audits all six relations; `path` and `affected` traverse only the two dependency relations (`depends_on`, `draws_from`) in stored direction — an edge is never silently reversed. Both apply **hub suppression measured in the traversal direction** (threshold `--hub-threshold N`, default 50, computed after relation/scope/flagged/aggregation filtering): `path` measures each node's eligible **forward out-degree** and does **not** expand a non-endpoint node whose out-degree meets the threshold, so raising or lowering `--hub-threshold` can change whether a path is found; `affected` applies the same rule in **reverse** (a node with `≥ --hub-threshold` eligible dependents is kept in the result but not expanded). **Exact source and target endpoints are never suppressed.** Discovered hubs are disclosed with their IDs, eligible fanout, and hidden candidate IDs. `path` returns one shortest path plus a bounded count of additional paths; "no path" is a successful empty result; `affected` reports, per affected node, one representative stored-direction path back to the seed computed over the same hub-suppressed reachable graph. Flagged/digest/cross-engagement transit is excluded by default; `--include-flagged`, `--include-aggregation`, and `--cross-engagement` are independent opt-ins.
 
-`--json` emits a stable graph envelope (`schema_version` `1.0`) whose default output is byte-identical across runs. Exit codes: `0` success (including no path / no affected documents), `1` domain error (scope, seed, endpoint, or graph-integrity), `2` CLI validation error. `graph doctor` additionally reports a high-severity `supersedes_cycle` finding when an in-scope version chain forms a cycle.
+`--json` emits a stable graph envelope (`schema_version` `1.1`) whose default output is byte-identical across runs. Each edge carries an `origin_class` — one of `operator_authored`, `proposal_promoted`, `digest_aggregation`, or `legacy_or_unattributed` — and operator-authored edges additionally expose an identity-only `authorship` block (`relationship_id`, `relation`, `target_id`, `authoring_source`; no timestamps, paths, or rationale). Schema `1.1` is a documented additive extension of the released v1.7 three-class contract (the fourth class + the `authorship` field); all other envelope behavior is unchanged. Exit codes: `0` success (including no path / no affected documents), `1` domain error (scope, seed, endpoint, or graph-integrity), `2` CLI validation error. `graph doctor` additionally reports a high-severity `supersedes_cycle` finding when an in-scope version chain forms a cycle.
 
 > Note: these operations were built on product-owner authorization (PR #89) while the Tier-4 traversal-demand signal remains **NOT EVALUATED** (Issue #92). They are correct and safe to run; demand is an accepted open question, not an established need.
 

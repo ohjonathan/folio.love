@@ -498,6 +498,54 @@ evidence notes. PR D therefore seeds provenance from confirmed `supersedes`
 pairs in v1; `depends_on` and `draws_from` provenance remains v2 work when
 analysis and deliverable notes enter the registry.
 
+### 6.5 Edge-Origin Classes and Operator-Authorship Provenance
+
+The document-graph projection classifies every canonical edge into one of four
+observable **origin classes** (graph JSON `schema_version` 1.1; a documented
+additive extension of the v1.7 three-class contract). Classification precedence:
+
+1. `operator_authored` — the source document carries a matching direct-authorship
+   receipt (see below). This is how a human-authored `depends_on` / `draws_from`
+   is *detected*, never guessed.
+2. `digest_aggregation` — an automatically generated digest `draws_from` edge
+   (source `subtype: digest`) with no authorship receipt.
+3. `proposal_promoted` — a matching proposal-confirmation receipt.
+4. `legacy_or_unattributed` — everything else (pre-existing edges with no receipt).
+
+Authorship **outranks** digest aggregation, so a relation explicitly supplied to
+`analysis init` (even on a digest-subtype document) stays `operator_authored`,
+while edges `folio digest` writes automatically stay `digest_aggregation`.
+
+Operator authorship is recorded truthfully under the reserved
+`_llm_metadata.links` namespace. No operator names, machine usernames, or other
+personal identity are ever stored; `relationship_id` is a stable content hash of
+`(source_id, relation, target_id, authoring_source)`.
+
+```yaml
+_llm_metadata:
+  links:
+    authored_relationships:          # operator-authorship receipts
+      - relationship_id: sha256:...
+        relation: draws_from
+        target_id: clienta_ddq126_evidence_market-sizing
+        authoring_source: folio links add   # or folio analysis init / folio deliverable init
+        rationale: "..."
+        authored_at: 2026-07-19T00:00:00+00:00
+    removed_relationships:           # append-only removal receipts
+      - relationship_id: sha256:...
+        relation: draws_from
+        target_id: clienta_ddq126_evidence_market-sizing
+        removal_source: folio links remove
+        rationale: "..."
+        removed_at: 2026-07-19T00:00:00+00:00
+        previous_origin: operator_authored
+```
+
+The graph exposes only identity fields (`relationship_id`, `relation`,
+`target_id`, `authoring_source`) on operator-authored edges — never the volatile
+`authored_at` or `rationale`. These relations remain operator-authored: no
+automatic LLM inference of `depends_on` / `draws_from` exists.
+
 ---
 
 ## 7. Tag Vocabulary
