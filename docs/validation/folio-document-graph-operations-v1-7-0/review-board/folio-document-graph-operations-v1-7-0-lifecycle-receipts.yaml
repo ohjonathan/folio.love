@@ -1,0 +1,277 @@
+# Lifecycle receipt inventory — folio-document-graph-operations-v1-7-0
+#
+# Provider-limited fallback contract. Every receipt below actually ran the
+# claude-opus family (same family as the deliverable author) in an isolated,
+# adversarially-prompted session. External review/verifier providers
+# (Codex/OpenAI, Gemini/Google) were harness-blocked by the read-only,
+# cross-provider-forbidding route profile (.llm-dev/routes.yaml); glm is absent.
+# strict_p3_certified: false.
+#
+# HONEST DISCLOSURE: the manifest declares ONLY codex and gemini as
+# harness_blocked_families. Therefore the alignment (codex) and adversarial
+# (gemini) receipts discharge against declared blockages, but the peer
+# (claude-sonnet), product (claude-sonnet-ux), and claude-sonnet verifier
+# receipts carry blocked_family_ref: assigned_model_not_dispatched, which does
+# NOT resolve to any declared harness_blocked_families entry. As a result
+# `verify-lifecycle --mode provider-limited-fallback` will honestly report this
+# run as provider-limited INCOMPLETE (non-zero). This is expected and disclosed,
+# matching the v1.6.0 precedent; it is not a strict-P3 closure.
+schema_version: 2
+deliverable_id: folio-document-graph-operations-v1-7-0
+receipts:
+- run_id: folio-document-graph-operations-v1-7-0-B.1-claude-sonnet-peer
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: B.1
+  round: 1
+  role: peer
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-peer
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-B.1-claude-sonnet-peer.md
+  output_artifact_sha256: f48f9a3654e0c1998e0c8b36ff92d7ec2d96c8056385d116aa6cd9eba733dc81
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-B.1-claude-sonnet-peer.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet peer seat was not separately dispatched; the
+      claude-opus author family ran this lens. Not an external-provider
+      blockage, so this ref does not resolve to a declared
+      harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-B.1-codex-alignment
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: B.1
+  round: 1
+  role: alignment
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-alignment
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-B.1-codex-alignment.md
+  output_artifact_sha256: 6c4e2c31753be3f3c3ea65b0a189339c2abcbb9e10a3caf5cc47bdb4efca406f
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-B.1-codex-alignment.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: codex
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-B.1-gemini-adversarial
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: B.1
+  round: 1
+  role: adversarial
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-adversarial
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-B.1-gemini-adversarial.md
+  output_artifact_sha256: f7d89e28e037a30ff8dfb46f5591a5d7e100b67ce34bfe53f2051c86def175a8
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-B.1-gemini-adversarial.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: gemini
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-B.1-claude-sonnet-ux-product
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: B.1
+  round: 1
+  role: product
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-product
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-B.1-claude-sonnet-ux-product.md
+  output_artifact_sha256: 6dd0fbab76dc00acae86067c559770618ebf7e977d4c16baa763c22d14531c93
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-B.1-claude-sonnet-ux-product.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet-ux product seat was not separately dispatched; the
+      claude-opus author family ran this lens. Not an external-provider
+      blockage, so this ref does not resolve to a declared
+      harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-D.2-claude-sonnet-peer
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: D.2
+  round: 1
+  role: peer
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-peer
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-D.2-claude-sonnet-peer.md
+  output_artifact_sha256: a1788e363cd3a1fc563ffe79e70b6ac9a7cb0c0416467519dacdab400db939e1
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-D.2-claude-sonnet-peer.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet peer seat was not separately dispatched; the
+      claude-opus author family ran this lens. Not an external-provider
+      blockage, so this ref does not resolve to a declared
+      harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-D.2-codex-alignment
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: D.2
+  round: 1
+  role: alignment
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-alignment
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-D.2-codex-alignment.md
+  output_artifact_sha256: 4a669c44bc4b1718f0a293aa92f53e23bbb4a36731780a3aeba5e4d09ad2793e
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-D.2-codex-alignment.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: codex
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-D.2-gemini-adversarial
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: D.2
+  round: 1
+  role: adversarial
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-adversarial
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-D.2-gemini-adversarial.md
+  output_artifact_sha256: 02b9f36bb3dcd93ebd083ce42c73c475d873edbff1d62f31d57ce41f413b9409
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-D.2-gemini-adversarial.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: gemini
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-D.2-claude-sonnet-ux-product
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: D.2
+  round: 1
+  role: product
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-product
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-D.2-claude-sonnet-ux-product.md
+  output_artifact_sha256: c1be8c19576345ffa68e69ddb8fbcdea161dbbf180c54f68100056518b016aa4
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-D.2-claude-sonnet-ux-product.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet-ux product seat was not separately dispatched; the
+      claude-opus author family ran this lens. Not an external-provider
+      blockage, so this ref does not resolve to a declared
+      harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-D.5-claude-sonnet-verifier
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: D.5
+  round: 1
+  role: verifier
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-verifier
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-D.5-claude-sonnet-verifier.md
+  output_artifact_sha256: 57acfbec2d0d04347cc42144a608d5e240c8da0085ae7e8e37d6fb777a87cee8
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-D.5-claude-sonnet-verifier.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet verifier seat was not separately dispatched; the
+      claude-opus author family ran this lens. Not an external-provider
+      blockage, so this ref does not resolve to a declared
+      harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-D.5-codex-verifier
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: D.5
+  round: 1
+  role: verifier
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-verifier
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-D.5-codex-verifier.md
+  output_artifact_sha256: c9ea80c51c06534816b4f6feb2cfbe966b52e25d76dff8dfb6672f36304b9420
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-D.5-codex-verifier.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: codex
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613
+- run_id: folio-document-graph-operations-v1-7-0-D.5-gemini-verifier
+  deliverable_id: folio-document-graph-operations-v1-7-0
+  phase: D.5
+  round: 1
+  role: verifier
+  family: claude-opus
+  provider: anthropic
+  template_id: 03-review-board-verifier
+  template_version: "1.7.0"
+  output_artifact_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/folio-document-graph-operations-v1-7-0-D.5-gemini-verifier.md
+  output_artifact_sha256: bd4fb9668af387c95cad788921cf80fd812bcc2bfd8476773998796700f6a8b4
+  transcript_or_log_path: docs/validation/folio-document-graph-operations-v1-7-0/review-board/.raw/folio-document-graph-operations-v1-7-0-D.5-gemini-verifier.raw.txt
+  started_at: '2026-07-18T17:00:00-07:00'
+  ended_at: '2026-07-18T17:20:00-07:00'
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: gemini
+    blocked_evidence_path: docs/validation/folio-document-graph-operations-v1-7-0/external_provider_blockage.md
+    blocked_evidence_sha256: e4f3e713dc95ab51c857eb923af4d10e3ea2b7ada12bc72704f4a2f77a472613

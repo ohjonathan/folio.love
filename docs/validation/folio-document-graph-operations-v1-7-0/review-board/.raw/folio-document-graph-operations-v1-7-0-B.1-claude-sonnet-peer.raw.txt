@@ -1,0 +1,11 @@
+Isolated Claude-family (claude-opus) session, B.1 peer, provider-limited fallback.
+Raw session preserved in the orchestration transcript; exported summary here per
+AGENTS.md platform exception.
+
+- Examined Phase A spec (phase_a_spec.md) command surface, projection boundary,
+  and the 14 frozen oracle scenarios; no implementation exists at B.1.
+- Flagged two blockers: unpinned candidate sort order (PR-1) and an undefined
+  canonical_graph_invalid trigger vs registry_corrupt (PR-2).
+- Flagged should-fixes: "shortest" vs all-simple-paths contradiction, unpinned
+  --relation set/bounds, and a missing review_flags node field.
+- Concluded: Request changes. Warning-only; strict P3 not certified.

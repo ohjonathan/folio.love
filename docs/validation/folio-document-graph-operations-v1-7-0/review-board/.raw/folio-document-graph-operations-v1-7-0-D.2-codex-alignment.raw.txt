@@ -1,0 +1,13 @@
+Isolated Claude-family (claude-opus) session, D.2 alignment, provider-limited fallback.
+Raw session preserved in the orchestration transcript; exported summary here per
+AGENTS.md platform exception. Substitute for the route-blocked Codex seat; no
+external transmission.
+
+- Checked classification authority and the cross-client privacy boundary in the
+  Phase C implementation.
+- Blocker DA-1: build_projection classifies client/engagement from the registry,
+  which can be stale; a stale registry misclassifies a cross-client doc as
+  in-scope and leaks its title/tags/path. Frontmatter must be authoritative.
+- Should-fix DA-2: explain exclusions are computed over a post-truncation edge
+  subset and not deduped by node.
+- Concluded: Request changes. Strict P3 not certified.

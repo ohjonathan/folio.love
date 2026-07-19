@@ -1,0 +1,14 @@
+Isolated Claude-family (claude-opus) session, D.2 adversarial, provider-limited fallback.
+Raw session preserved in the orchestration transcript; exported summary here per
+AGENTS.md platform exception. Substitute for the route-blocked Gemini seat; no
+external transmission.
+
+- Re-derived counting and robustness invariants, then attacked the aggregation
+  and projection-build paths.
+- Blocker DX-1: `affected` excluded_by_reason is keyed by reason, so one node
+  reached via depends_on (digest_node) and draws_from (digest_aggregation) is
+  double-counted, inflating the aggregate.
+- Blocker DX-2: a deck row missing required RegistryEntry fields raises a raw
+  TypeError instead of a structured canonical_graph_invalid envelope.
+- Should-fix DX-3: human path/affected do not disclose in-scope supersedes cycles.
+- Concluded: Request changes. Strict P3 not certified.

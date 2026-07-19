@@ -1,0 +1,10 @@
+Isolated Claude-family (claude-opus) session, B.1 product, provider-limited fallback.
+Raw session preserved in the orchestration transcript; exported summary here per
+AGENTS.md platform exception.
+
+- Evaluated user value and UX honesty of explain/path/affected and the
+  supersedes-cycle doctor finding; product direction frozen (PR #89), not reopened.
+- Should-fixes: nondeterministic candidate order (PX-1), undiscoverable
+  --relation set (PX-2), misleading "shortest" path-count label (PX-3).
+- Minor: depth unit should be stated for users (PX-4).
+- Concluded: Request changes on UX-honesty grounds. Strict P3 not certified.

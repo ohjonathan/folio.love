@@ -483,6 +483,32 @@ folio context init --client "Acme" --engagement "Ops Sprint" --target ./custom/p
 
 Creates a structured `_context.md` with sections for client background, engagement snapshot, objectives, timeline, team, stakeholders, starting hypotheses, and risks. The document is registered at `L1` curation level and serves as the engagement anchor in the knowledge graph.
 
+### `folio graph`
+
+Read-only queries over the canonical document graph. `graph status` and `graph doctor` report health; the v1.7.0 query operations below build a clean in-memory directed projection of canonical frontmatter on **every** invocation and never write a graph, cache, index, or sidecar.
+
+All three resolve one active `(client, engagement)` scope: `--scope CLIENT/ENGAGEMENT`, else `folio.yaml` defaults, else the only engagement in the registry (ambiguity is refused with candidates). Traversal stays within the active engagement; `--cross-engagement` opts into other engagements **of the same client**. Cross-client traversal is never possible.
+
+```bash
+# Complete one-hop context (all six relations), with origin, trust, and diagnostics
+folio graph explain <id-or-title> [--scope CLIENT/ENGAGEMENT] [--include-flagged] [--limit N] [--json]
+
+# One deterministic shortest DIRECTED dependency path (depends_on + draws_from only)
+folio graph path <source> <target> [--relation depends_on|draws_from]... [--max-depth N]
+                 [--include-flagged] [--include-aggregation] [--cross-engagement] [--json]
+
+# Bounded reverse dependency impact set with hub suppression
+folio graph affected <id-or-title> [--relation ...]... [--max-depth N] [--limit N]
+                     [--hub-threshold N] [--include-flagged] [--include-aggregation]
+                     [--cross-engagement] [--json]
+```
+
+`explain` audits all six relations; `path` and `affected` traverse only the two dependency relations (`depends_on`, `draws_from`) in stored direction — an edge is never silently reversed. `path` returns one shortest path plus a bounded count of additional paths; "no path" is a successful empty result. `affected` reverse-traverses, suppressing expansion of hubs (≥ `--hub-threshold` eligible dependents, default 50) while still listing them and disclosing hidden candidates. Flagged/digest/cross-engagement transit is excluded by default; `--include-flagged`, `--include-aggregation`, and `--cross-engagement` are independent opt-ins.
+
+`--json` emits a stable graph envelope (`schema_version` `1.0`) whose default output is byte-identical across runs. Exit codes: `0` success (including no path / no affected documents), `1` domain error (scope, seed, endpoint, or graph-integrity), `2` CLI validation error. `graph doctor` additionally reports a high-severity `supersedes_cycle` finding when an in-scope version chain forms a cycle.
+
+> Note: these operations were built on product-owner authorization (PR #89) while the Tier-4 traversal-demand signal remains **NOT EVALUATED** (Issue #92). They are correct and safe to run; demand is an accepted open question, not an established need.
+
 **Global flags**: `--verbose` / `-v` (debug logging), `--config` / `-c` (path to `folio.yaml`)
 
 ## Output Structure

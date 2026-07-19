@@ -2936,6 +2936,107 @@ def graph_doctor_cmd(
         )
 
 
+def _emit_graph_result(ctx, result, json_output: bool) -> None:
+    """Render a graph QueryResult and exit with its code.
+
+    Under --json, domain errors are emitted to stdout (the envelope) with no
+    duplicate prose on stderr. In human mode, errors go to stderr.
+    """
+    from .graph_queries import render_json
+
+    if json_output:
+        click.echo(render_json(result))
+    elif result.is_error:
+        click.echo(result.human_text, err=True)
+    else:
+        click.echo(result.human_text)
+    ctx.exit(result.exit_code)
+
+
+@graph.command("explain")
+@click.argument("seed")
+@click.option("--scope", "scope_arg", default=None, help="CLIENT/ENGAGEMENT scope.")
+@click.option("--include-flagged", is_flag=True, default=False,
+              help="Include flagged transit as traversal-eligible.")
+@click.option("--limit", type=click.IntRange(1, 500), default=None,
+              help="Maximum one-hop edges to emit (default 50, hard max 500).")
+@click.option("--json", "json_output", is_flag=True, default=False, help="Output as JSON.")
+@click.pass_context
+def graph_explain_cmd(ctx, seed, scope_arg, include_flagged, limit, json_output):
+    """Explain a document's complete one-hop canonical context."""
+    from .graph_queries import explain
+
+    config = ctx.obj["config"]
+    result = explain(config, seed, scope_arg=scope_arg,
+                     include_flagged=include_flagged, limit=limit)
+    _emit_graph_result(ctx, result, json_output)
+
+
+@graph.command("path")
+@click.argument("source")
+@click.argument("target")
+@click.option("--scope", "scope_arg", default=None, help="CLIENT/ENGAGEMENT scope.")
+@click.option("--relation", "relations", multiple=True,
+              type=click.Choice(["depends_on", "draws_from"]),
+              help="Narrow traversal to a dependency relation (repeatable).")
+@click.option("--max-depth", type=click.IntRange(1, 8), default=None,
+              help="Maximum traversal hops (default 3, hard max 8).")
+@click.option("--hub-threshold", type=click.IntRange(1, 500), default=None,
+              help="Hub fan-out threshold (default 50).")
+@click.option("--include-flagged", is_flag=True, default=False,
+              help="Include flagged documents as traversal transit.")
+@click.option("--include-aggregation", is_flag=True, default=False,
+              help="Include digest-aggregation edges and digest nodes as traversal transit.")
+@click.option("--cross-engagement", is_flag=True, default=False,
+              help="Allow same-client cross-engagement traversal.")
+@click.option("--json", "json_output", is_flag=True, default=False, help="Output as JSON.")
+@click.pass_context
+def graph_path_cmd(ctx, source, target, scope_arg, relations, max_depth, hub_threshold,
+                   include_flagged, include_aggregation, cross_engagement, json_output):
+    """Find one deterministic shortest directed dependency path source -> target."""
+    from .graph_queries import path
+
+    config = ctx.obj["config"]
+    result = path(config, source, target, scope_arg=scope_arg, relations=list(relations),
+                  max_depth=max_depth, hub_threshold=hub_threshold,
+                  include_flagged=include_flagged, include_aggregation=include_aggregation,
+                  cross_engagement=cross_engagement)
+    _emit_graph_result(ctx, result, json_output)
+
+
+@graph.command("affected")
+@click.argument("seed")
+@click.option("--scope", "scope_arg", default=None, help="CLIENT/ENGAGEMENT scope.")
+@click.option("--relation", "relations", multiple=True,
+              type=click.Choice(["depends_on", "draws_from"]),
+              help="Narrow traversal to a dependency relation (repeatable).")
+@click.option("--max-depth", type=click.IntRange(1, 8), default=None,
+              help="Maximum traversal hops (default 3, hard max 8).")
+@click.option("--limit", type=click.IntRange(1, 500), default=None,
+              help="Maximum affected results to emit (default 50, hard max 500).")
+@click.option("--hub-threshold", type=click.IntRange(1, 500), default=None,
+              help="Hub fan-out threshold (default 50).")
+@click.option("--include-flagged", is_flag=True, default=False,
+              help="Include flagged documents as traversal transit.")
+@click.option("--include-aggregation", is_flag=True, default=False,
+              help="Include digest-aggregation edges and digest nodes as traversal transit.")
+@click.option("--cross-engagement", is_flag=True, default=False,
+              help="Allow same-client cross-engagement traversal.")
+@click.option("--json", "json_output", is_flag=True, default=False, help="Output as JSON.")
+@click.pass_context
+def graph_affected_cmd(ctx, seed, scope_arg, relations, max_depth, limit, hub_threshold,
+                       include_flagged, include_aggregation, cross_engagement, json_output):
+    """Show the bounded reverse dependency impact set for a document."""
+    from .graph_queries import affected
+
+    config = ctx.obj["config"]
+    result = affected(config, seed, scope_arg=scope_arg, relations=list(relations),
+                      max_depth=max_depth, limit=limit, hub_threshold=hub_threshold,
+                      include_flagged=include_flagged, include_aggregation=include_aggregation,
+                      cross_engagement=cross_engagement)
+    _emit_graph_result(ctx, result, json_output)
+
+
 @cli.command()
 @click.argument("deck_id")
 @click.argument("level", type=click.Choice(["L1", "L2", "L3"]))

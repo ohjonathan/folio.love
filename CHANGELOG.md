@@ -7,6 +7,39 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
 
 ## [Unreleased]
 
+## [v1.7.0] — Unreleased
+
+### Added
+
+- Read-only document-graph query operations over canonical Folio state, each
+  rebuilding a clean in-memory directed multi-edge projection on every
+  invocation (no graph, cache, index, or sidecar is ever written):
+  - `folio graph explain <id-or-title>` — complete one-hop incoming/outgoing
+    canonical context (all six relations), with origin class, confirmation
+    metadata, trust posture, traversal eligibility, and orphan/malformed/cycle
+    diagnostics.
+  - `folio graph path <source> <target>` — one deterministic shortest **directed**
+    dependency path over `depends_on` + `draws_from`, with a bounded count of
+    additional paths. "No path" is a successful empty result.
+  - `folio graph affected <id-or-title>` — bounded, relation-aware reverse
+    dependency impact set with hub suppression and hidden-candidate disclosure.
+- Active-engagement scope resolution (`--scope CLIENT/ENGAGEMENT`, then
+  `folio.yaml` defaults, then the sole registry pair) with structured
+  `scope_required` / `scope_not_found` / `scope_ambiguous` refusals. Cross-client
+  traversal is impossible; `--cross-engagement` opts into same-client engagements.
+- A deterministic high-severity `supersedes_cycle` finding in `folio graph doctor`.
+- A stable graph-envelope JSON schema (`--json`, `schema_version` `1.0`) with
+  byte-identical default output and stable domain error codes / exit codes
+  (0 success incl. no-path/no-affected, 1 domain error, 2 Click validation).
+
+### Notes
+
+- Product-owner authorization (PR #89) proceeds with the approved document-graph
+  direction while the Tier-4 traversal-demand signal remains **NOT EVALUATED**
+  (Issue #92); this demand uncertainty is an accepted risk. The shipped tests
+  prove behavioral correctness against 14 frozen scenarios — they do not prove
+  market demand.
+
 ## [v1.6.0] — Unreleased
 
 ### Added

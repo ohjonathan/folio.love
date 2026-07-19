@@ -220,6 +220,8 @@ def graph_doctor(
     registry_data = registry_mod.load_registry(library_root / "registry.json")
     findings: list[dict] = []
     all_ids = set(registry_data.get("decks", {}).keys())
+    supersedes_edges: list[tuple[str, str]] = []
+    scoped_ids: set[str] = set()
 
     pending_views, _ = collect_pending_relationship_proposals(
         config, scope=scope, include_flagged=include_flagged
@@ -260,8 +262,11 @@ def graph_doctor(
         fm = registry_mod._read_frontmatter(library_root / entry.markdown_path)
         if not isinstance(fm, dict):
             continue
+        scoped_ids.add(entry.id)
         canonical = canonical_relationship_targets(fm)
         for relation, target_id in canonical:
+            if relation == "supersedes":
+                supersedes_edges.append((entry.id, target_id))
             if target_id in all_ids:
                 continue
             findings.append(
@@ -300,6 +305,25 @@ def graph_doctor(
                     "recommended_action": "Refresh or regenerate the analysis note from its current inputs.",
                 }
             )
+
+    # Deterministic supersedes-cycle health finding (v1.7.0). Uses the shared
+    # detector so the cycle rotation normalization matches graph queries.
+    from .graph_projection import detect_supersedes_cycles
+
+    for cyc in detect_supersedes_cycles(supersedes_edges, scoped_ids):
+        chain = " -> ".join(list(cyc.normalized) + [cyc.normalized[0]])
+        findings.append(
+            {
+                "code": "supersedes_cycle",
+                "severity": "high",
+                "subject_id": cyc.representative,
+                "detail": f"supersedes cycle detected: {chain}",
+                "recommended_action": (
+                    "Break the supersedes cycle; a document cannot transitively "
+                    "supersede itself."
+                ),
+            }
+        )
 
     entities_path = library_root / "entities.json"
     if entities_path.exists():

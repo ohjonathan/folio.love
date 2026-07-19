@@ -1,0 +1,12 @@
+Isolated Claude-family (claude-opus) session, B.1 adversarial, provider-limited fallback.
+Raw session preserved in the orchestration transcript; exported summary here per
+AGENTS.md platform exception. Substitute for the route-blocked Gemini seat; no
+external transmission.
+
+- Re-derived invariants (read-only, deterministic, one-node-one-reason counting,
+  non-negative path counts, single canonical cycle) before other seats.
+- Blockers: cross-client status/posture leak (AD-1), exclusion-reason double
+  count (AD-2), negative alternate path count (AD-3).
+- Convergent should-fixes: cycle normalization (AD-4), candidate order (AD-5).
+- Concluded: Request changes; AD-1 is a privacy-boundary defect. Strict P3 not
+  certified.
