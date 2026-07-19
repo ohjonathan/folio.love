@@ -27,7 +27,7 @@ from .graph_projection import (
 from .graph_scope import ResolvedScope, ScopeRefusal, resolve_scope
 from .tracking import registry as registry_mod
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 
 # Bounds (defaults and hard maxima).
 DEPTH_DEFAULT, DEPTH_MAX = 3, 8
@@ -308,6 +308,8 @@ def _node_view(node) -> dict:
 
 def _edge_badges(edge, other_node) -> list[str]:
     badges = []
+    if edge.origin_class == "operator_authored":
+        badges.append("authored")
     if edge.origin_class == "digest_aggregation" or edge.source_is_digest or edge.target_is_digest:
         badges.append("digest")
     if edge.trust_posture != "ok":
@@ -340,6 +342,7 @@ def _edge_view(edge, projection, direction, *, include_flagged) -> dict:
         "other_title": other_title,
         "origin_class": edge.origin_class,
         "confirmation": edge.confirmation,
+        "authorship": edge.authorship,
         "source_field": edge.source_field,
         "relative_source_path": edge.rel_path,
         "trust_posture": edge.trust_posture,

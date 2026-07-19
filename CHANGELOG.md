@@ -7,6 +7,69 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
 
 ## [Unreleased]
 
+### Added
+
+- **Operator-authored dependency-relation capture.** `folio links add` /
+  `folio links remove` author and remove the canonical dependency relations
+  `depends_on` / `draws_from` directly. Exact registered ids only (no fuzzy
+  title matching for writes); a required non-empty `--reason`; cross-client
+  additions always refused (with no target-metadata leakage); same-client
+  cross-engagement via `--cross-engagement`; a flagged endpoint via
+  `--include-flagged`. Adds are idempotent no-ops when the edge exists; removal
+  is repair-capable (can strip a dangling or cross-scope edge). Mutations are
+  library-lock-guarded, atomic, and rollback-safe (byte-identical library on any
+  handled failure), preserve the Markdown body byte-for-byte, sort/dedupe
+  canonical lists, sync the registry `modified` field, and recompute
+  `_llm_metadata.graph.input_fingerprint`.
+- **`folio deliverable init`** — create a source-less managed `deliverable`
+  document (subtypes `deck` / `memo` / `model` / `recommendation`) with a DRAFT
+  scaffold, `review_status: flagged` (`deliverable_requires_review`), default
+  `authority: captured`, and optional operator-authored relations.
+- **Truthful operator-authorship provenance.** New
+  `_llm_metadata.links.authored_relationships` (authorship receipts) and
+  `removed_relationships` (append-only removal receipts). No operator names,
+  usernames, or other personal identity are stored; `relationship_id` is a
+  stable content hash.
+- Deterministic JSON envelopes (`schema_version` `1.0`, keys
+  `schema_version`/`command`/`ok`/`result`/`error`) for `links.add`,
+  `links.remove`, `analysis.init`, and `deliverable.init`.
+
+### Changed
+
+- **Graph JSON `schema_version` `1.0` → `1.1`** — a documented additive
+  extension of the released v1.7 three-origin-class contract. Adds a fourth
+  edge-origin class `operator_authored` (precedence: authorship receipt >
+  digest aggregation > proposal promotion > legacy) and an identity-only
+  `authorship` edge field surfaced through `graph explain` / `path` / `affected`
+  (no timestamps, paths, PII, or rationale). All other envelope behavior is
+  unchanged. Relations explicitly supplied to `analysis init` (including a
+  digest subtype) are now truthfully `operator_authored`; edges auto-written by
+  `folio digest` remain `digest_aggregation`.
+- `folio analysis init` hardened: library locking, atomic rollback-safe
+  document + registry creation, operator-authorship receipts for supplied
+  relations, symlink-safe path containment, a `--json` envelope, and clearer
+  relation-direction help. Existing CLI surface and `authority: analyzed`
+  default are unchanged. Edges created by `analysis init` shift from
+  `legacy_or_unattributed` to `operator_authored`.
+- `folio links` group help now covers both direct relationship authoring and
+  proposal review. `rebuild_registry` and `folio refresh` now recognize and skip
+  source-less `deliverable` documents (parallel to analyses).
+
+### Fixed
+
+- Corrected the README's overstatement that `folio enrich` proposes all four
+  relationships. `folio enrich` proposes only `supersedes` and `impacts`;
+  `depends_on` / `draws_from` are operator-authored; `folio digest` writes its
+  aggregation `draws_from` edges automatically.
+
+### Notes
+
+- No automatic LLM inference of `depends_on` / `draws_from` is added — these
+  remain operator-authored. No package version bump, tag, release, or PyPI
+  publication accompanies this slice. The historical v1.7.0 spec is unchanged;
+  the extension is documented in
+  `docs/specs/folio_relation_capture_operations_spec.md`.
+
 ## [v1.7.0] — 2026-07-19
 
 ### Added

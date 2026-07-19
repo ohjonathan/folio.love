@@ -92,7 +92,7 @@ class EdgeRecord:
     relation: str
     source_field: str
     stored_direction: str  # always "source_to_target"
-    origin_class: str  # proposal_promoted | digest_aggregation | legacy_or_unattributed
+    origin_class: str  # operator_authored | proposal_promoted | digest_aggregation | legacy_or_unattributed
     trust_posture: str  # ok | flagged_source | flagged_target | flagged_both
     rel_path: Optional[str]
     source_review_status: Optional[str]
@@ -106,6 +106,7 @@ class EdgeRecord:
     target_is_digest: bool
     source_flagged: bool
     target_flagged: bool
+    authorship: Optional[dict] = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +201,39 @@ def _confirmation_index(fm: dict) -> dict[tuple[str, str], dict]:
             "target_id": target_id,
             "producer": record.get("producer"),
             "basis_fingerprint": record.get("basis_fingerprint"),
+        }
+    return index
+
+
+def _authorship_index(fm: dict) -> dict[tuple[str, str], dict]:
+    """Map ``(relation, target_id)`` -> authorship-receipt identity.
+
+    Reads only ``_llm_metadata.links.authored_relationships``. Retains identity
+    fields only — excludes volatile ``authored_at`` and ``rationale`` (mirrors
+    the confirmation-receipt privacy rule).
+    """
+    index: dict[tuple[str, str], dict] = {}
+    llm_meta = fm.get("_llm_metadata")
+    if not isinstance(llm_meta, dict):
+        return index
+    links_meta = llm_meta.get("links")
+    if not isinstance(links_meta, dict):
+        return index
+    authored = links_meta.get("authored_relationships")
+    if not isinstance(authored, list):
+        return index
+    for record in authored:
+        if not isinstance(record, dict):
+            continue
+        relation = record.get("relation")
+        target_id = record.get("target_id")
+        if not isinstance(relation, str) or not isinstance(target_id, str):
+            continue
+        index[(relation, target_id)] = {
+            "relationship_id": record.get("relationship_id"),
+            "relation": relation,
+            "target_id": target_id,
+            "authoring_source": record.get("authoring_source"),
         }
     return index
 
@@ -324,19 +358,34 @@ def _fingerprint(entry, node_fields: dict, relations: list[tuple[str, str]], rec
     return f"sha256:{digest}"
 
 
-def _classify_origin(source_is_digest: bool, relation: str, receipts: dict, target_id: str):
-    """Return ``(origin_class, confirmation_or_None)``.
+def _classify_origin(source_is_digest: bool, relation: str, authorship: dict,
+                     receipts: dict, target_id: str):
+    """Return ``(origin_class, authorship_or_None, confirmation_or_None)``.
 
-    ``digest_aggregation`` takes precedence for digest ``draws_from`` edges: the
-    origin stays ``digest_aggregation`` even if a confirmation receipt matches,
-    with the receipt exposed separately.
+    Precedence (spec §9.2):
+
+    1. matching direct-authorship receipt      -> operator_authored
+    2. else automatically generated digest
+       ``draws_from`` edge                       -> digest_aggregation
+    3. else matching proposal-confirmation
+       receipt                                   -> proposal_promoted
+    4. else                                      -> legacy_or_unattributed
+
+    Authorship OUTRANKS digest: a digest-subtype document whose ``draws_from``
+    was explicitly supplied at init (and thus carries an authorship receipt)
+    stays ``operator_authored``; edges auto-written by ``folio digest`` (no
+    receipt) stay ``digest_aggregation``. Any matching confirmation identity is
+    still exposed separately (never suppressed).
     """
-    match = receipts.get((relation, target_id))
+    authored = authorship.get((relation, target_id))
+    confirmed = receipts.get((relation, target_id))
+    if authored is not None:
+        return "operator_authored", authored, confirmed
     if source_is_digest and relation == "draws_from":
-        return "digest_aggregation", match
-    if match is not None:
-        return "proposal_promoted", match
-    return "legacy_or_unattributed", None
+        return "digest_aggregation", None, confirmed
+    if confirmed is not None:
+        return "proposal_promoted", None, confirmed
+    return "legacy_or_unattributed", None, None
 
 
 def _trust_posture(source_flagged: bool, target_flagged: bool) -> str:
@@ -461,6 +510,7 @@ def build_projection(config: FolioConfig, registry_data: dict, scope) -> Project
     node_frontmatter: dict[str, dict] = {}
     node_raw_edges: dict[str, list[tuple[str, str]]] = {}
     node_receipts: dict[str, dict] = {}
+    node_authorship: dict[str, dict] = {}
 
     for node_id in sorted(entries):
         entry = entries[node_id]
@@ -514,6 +564,7 @@ def build_projection(config: FolioConfig, registry_data: dict, scope) -> Project
         node_raw_edges[node_id] = raw_edges
         receipts = _confirmation_index(fm)
         node_receipts[node_id] = receipts
+        node_authorship[node_id] = _authorship_index(fm)
 
         for rel, tgt in raw_edges:
             if rel == "supersedes":
@@ -544,6 +595,7 @@ def build_projection(config: FolioConfig, registry_data: dict, scope) -> Project
     for source_id in sorted(node_raw_edges):
         source_node = nodes[source_id]
         receipts = node_receipts[source_id]
+        authorship = node_authorship[source_id]
         for relation, target_id in node_raw_edges[source_id]:
             target_present = target_id in all_ids
             target_sclass = scope_class_by_id.get(target_id, "absent")
@@ -572,8 +624,8 @@ def build_projection(config: FolioConfig, registry_data: dict, scope) -> Project
                 target_review_status = None
                 target_is_digest = False
 
-            origin, confirmation = _classify_origin(
-                source_node.is_digest, relation, receipts, target_id
+            origin, authored, confirmation = _classify_origin(
+                source_node.is_digest, relation, authorship, receipts, target_id
             )
             trust = _trust_posture(source_node.flagged, target_flagged)
 
@@ -592,6 +644,7 @@ def build_projection(config: FolioConfig, registry_data: dict, scope) -> Project
                     source_is_digest=source_node.is_digest,
                     target_is_digest=target_is_digest,
                     source_flagged=source_node.flagged, target_flagged=target_flagged,
+                    authorship=authored,
                 )
             )
 

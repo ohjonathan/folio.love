@@ -165,6 +165,78 @@ def test_three_origin_classes(tmp_path):
                                                "producer", "basis_fingerprint"}
 
 
+def _authored_meta(target="src", relation="draws_from", source_id="x"):
+    from folio import link_authoring as la
+    rid = la.mint_relationship_id(source_id, relation, target, la.AUTHORING_SOURCE_LINKS_ADD)
+    return {"links": {"authored_relationships": [
+        {"relationship_id": rid, "relation": relation, "target_id": target,
+         "authoring_source": "folio links add", "rationale": "why", "authored_at": "2026-01-01T00:00:00Z"}]}}
+
+
+def test_four_way_origin_precedence(tmp_path):
+    confirm = {"links": {"confirmed_relationships": [
+        {"proposal_id": "p1", "relation": "draws_from", "target_id": "src", "producer": "gpt",
+         "basis_fingerprint": "bf", "confirmed_at": "2026-01-01T00:00:00Z",
+         "confirmation_source": "folio links confirm"}]}}
+    config, reg, _ = _write_lib(tmp_path, [
+        {"id": "src", "title": "Source", "type": "evidence", "client": "C", "engagement": "e"},
+        {"id": "authored", "title": "Authored", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["src"]}, "llm_metadata": _authored_meta(source_id="authored")},
+        {"id": "authored_digest", "title": "AuthoredDigest", "type": "analysis", "subtype": "digest",
+         "client": "C", "engagement": "e", "relations": {"draws_from": ["src"]},
+         "llm_metadata": _authored_meta(source_id="authored_digest")},
+        {"id": "dig_auto", "title": "DigestAuto", "type": "analysis", "subtype": "digest",
+         "client": "C", "engagement": "e", "relations": {"draws_from": ["src"]}},
+        {"id": "promoted", "title": "Promoted", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["src"]}, "llm_metadata": confirm},
+        {"id": "legacy", "title": "Legacy", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["src"]}},
+    ])
+    proj = build_projection(config, reg, ResolvedScope("C", "e"))
+    origins = {e.source_id: e.origin_class for e in proj.edges}
+    assert origins["authored"] == "operator_authored"
+    assert origins["authored_digest"] == "operator_authored"  # authorship outranks digest
+    assert origins["dig_auto"] == "digest_aggregation"          # digest auto-edge (no receipt)
+    assert origins["promoted"] == "proposal_promoted"
+    assert origins["legacy"] == "legacy_or_unattributed"
+
+
+def test_operator_authored_identity_strips_volatile(tmp_path):
+    config, reg, _ = _write_lib(tmp_path, [
+        {"id": "src", "title": "Source", "type": "evidence", "client": "C", "engagement": "e"},
+        {"id": "authored", "title": "Authored", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["src"]}, "llm_metadata": _authored_meta(source_id="authored")},
+    ])
+    proj = build_projection(config, reg, ResolvedScope("C", "e"))
+    edge = next(e for e in proj.edges if e.source_id == "authored")
+    assert edge.origin_class == "operator_authored"
+    assert set(edge.authorship) == {"relationship_id", "relation", "target_id", "authoring_source"}
+    assert "authored_at" not in edge.authorship and "rationale" not in edge.authorship
+
+
+def test_operator_authored_outranks_confirmation_but_exposes_both(tmp_path):
+    from folio import link_authoring as la
+    rid = la.mint_relationship_id("both", "draws_from", "src", la.AUTHORING_SOURCE_LINKS_ADD)
+    meta = {"links": {
+        "authored_relationships": [
+            {"relationship_id": rid, "relation": "draws_from", "target_id": "src",
+             "authoring_source": "folio links add", "rationale": "r", "authored_at": "2026-01-01T00:00:00Z"}],
+        "confirmed_relationships": [
+            {"proposal_id": "p", "relation": "draws_from", "target_id": "src", "producer": "gpt",
+             "basis_fingerprint": "bf", "confirmed_at": "2026-01-01T00:00:00Z",
+             "confirmation_source": "folio links confirm"}],
+    }}
+    config, reg, _ = _write_lib(tmp_path, [
+        {"id": "src", "title": "Source", "type": "evidence", "client": "C", "engagement": "e"},
+        {"id": "both", "title": "Both", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["src"]}, "llm_metadata": meta},
+    ])
+    proj = build_projection(config, reg, ResolvedScope("C", "e"))
+    edge = next(e for e in proj.edges if e.source_id == "both")
+    assert edge.origin_class == "operator_authored"
+    assert edge.authorship is not None and edge.confirmation is not None
+
+
 # --------------------------------------------------------------------------- #
 # Parallel + reciprocal edges preserved
 # --------------------------------------------------------------------------- #

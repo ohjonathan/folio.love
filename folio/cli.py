@@ -1573,6 +1573,7 @@ def refresh(ctx, scope: Optional[str], convert_all: bool):
             skipped_interactions = []
             skipped_context = []
             skipped_analysis = []
+            skipped_deliverables = []
             for deck_id, entry_data in data.get("decks", {}).items():
                 entry = registry.entry_from_dict(entry_data)
 
@@ -1592,6 +1593,10 @@ def refresh(ctx, scope: Optional[str], convert_all: bool):
 
                 if entry.type == "analysis":
                     skipped_analysis.append(entry)
+                    continue
+
+                if entry.type == "deliverable" and entry.source_relative_path is None:
+                    skipped_deliverables.append(entry)
                     continue
 
                 # Refresh staleness
@@ -1620,6 +1625,15 @@ def refresh(ctx, scope: Optional[str], convert_all: bool):
 
             if skipped_analysis:
                 click.echo(f"Skipped analysis entries: {len(skipped_analysis)}")
+
+            for entry in skipped_deliverables:
+                click.echo(
+                    f"↷ {entry.id}: skipping deliverable document (source-less); "
+                    f"edit it directly or rerun the originating workflow instead"
+                )
+
+            if skipped_deliverables:
+                click.echo(f"Skipped deliverable entries: {len(skipped_deliverables)}")
 
             for entry in skipped_interactions:
                 click.echo(
@@ -2409,9 +2423,147 @@ def provenance_stale_ack_doc_cmd(ctx, doc_id: str, scope: Optional[str]):
 @click.option("--scope", default=None, hidden=True)
 @click.pass_context
 def links(ctx, scope: Optional[str]):
-    """Review document-level relationship proposals."""
+    """Author and review document-level relationships.
+
+    Two surfaces:
+
+    \b
+    - Direct authoring of canonical dependency relations
+      (`add` / `remove` for depends_on / draws_from).
+    - Review of machine-proposed relationships
+      (`review` / `status` / `confirm` / `reject` / `confirm-doc` / `reject-doc`).
+
+    `depends_on` and `draws_from` are operator-authored via `add`/`remove`; they
+    are never auto-proposed. The stored edge always points SOURCE --RELATION-->
+    TARGET.
+    """
     ctx.ensure_object(dict)
     ctx.obj["links_scope"] = scope
+
+
+def _require_reason(ctx, param, value):
+    """Click callback: reject an empty --reason (exit 2, not a domain error)."""
+    if value is None or not str(value).strip():
+        raise click.BadParameter("must be a non-empty reason.")
+    return value
+
+
+def _emit_capture_error(ctx, command: str, err, json_output: bool) -> None:
+    """Emit a CaptureError. Under --json the envelope goes once to stdout with no
+    duplicate stderr prose; in human mode the error goes to stderr."""
+    from .envelope import error_envelope, render_envelope
+
+    if json_output:
+        click.echo(render_envelope(error_envelope(command, err)))
+    else:
+        click.echo(err.human_line(), err=True)
+    ctx.exit(err.exit_code)
+
+
+@links.command("add")
+@click.argument("source_id")
+@click.argument("target_id")
+@click.option(
+    "--relation",
+    type=click.Choice(["depends_on", "draws_from"]),
+    required=True,
+    help="Canonical dependency relation to author.",
+)
+@click.option(
+    "--reason", required=True, callback=_require_reason,
+    help="Why this relation is being authored (required, non-empty).",
+)
+@click.option(
+    "--cross-engagement", is_flag=True, default=False,
+    help="Allow a same-client target in a different engagement.",
+)
+@click.option(
+    "--include-flagged", is_flag=True, default=False,
+    help="Allow authoring when the source or target is review_status: flagged.",
+)
+@click.option("--json", "json_output", is_flag=True, default=False,
+              help="Emit a deterministic JSON envelope.")
+@click.pass_context
+def links_add_cmd(ctx, source_id, target_id, relation, reason,
+                  cross_engagement, include_flagged, json_output):
+    """Author a canonical dependency relation SOURCE_ID --RELATION--> TARGET_ID.
+
+    SOURCE_ID and TARGET_ID are exact registered document ids (no title
+    matching, unlike `graph explain/path/affected`). The stored edge always
+    points from SOURCE_ID to TARGET_ID; direction is never inferred or reversed.
+    Re-running with an already-present edge is a successful idempotent no-op.
+    """
+    from .capture import add_relationship
+    from .envelope import CaptureError, render_envelope, success_envelope
+
+    config = ctx.obj["config"]
+    try:
+        res = add_relationship(
+            config, source_id, target_id, relation=relation, reason=reason,
+            cross_engagement=cross_engagement, include_flagged=include_flagged,
+        )
+    except CaptureError as err:
+        _emit_capture_error(ctx, "links.add", err, json_output)
+        return
+
+    if json_output:
+        click.echo(render_envelope(success_envelope(res.command, res.result)))
+    elif res.changed:
+        click.echo(
+            f"✓ Added {relation}: {source_id} --{relation}--> {target_id}  "
+            f"(origin: operator_authored)"
+        )
+    else:
+        click.echo(f"• No change: {relation} edge to '{target_id}' already present")
+    ctx.exit(0)
+
+
+@links.command("remove")
+@click.argument("source_id")
+@click.argument("target_id")
+@click.option(
+    "--relation",
+    type=click.Choice(["depends_on", "draws_from"]),
+    required=True,
+    help="Canonical dependency relation to remove.",
+)
+@click.option(
+    "--reason", required=True, callback=_require_reason,
+    help="Why this relation is being removed (required, non-empty).",
+)
+@click.option("--json", "json_output", is_flag=True, default=False,
+              help="Emit a deterministic JSON envelope.")
+@click.pass_context
+def links_remove_cmd(ctx, source_id, target_id, relation, reason, json_output):
+    """Remove a canonical dependency relation SOURCE_ID --RELATION--> TARGET_ID.
+
+    Repair-capable: removes the exact stored edge even if it is dangling,
+    cross-client, or cross-engagement. SOURCE_ID is an exact registered id (no
+    title matching). A missing edge is a successful idempotent no-op.
+    """
+    from .capture import remove_relationship
+    from .envelope import CaptureError, render_envelope, success_envelope
+
+    config = ctx.obj["config"]
+    try:
+        res = remove_relationship(
+            config, source_id, target_id, relation=relation, reason=reason,
+        )
+    except CaptureError as err:
+        _emit_capture_error(ctx, "links.remove", err, json_output)
+        return
+
+    if json_output:
+        click.echo(render_envelope(success_envelope(res.command, res.result)))
+    elif res.changed:
+        prev = res.result.get("previous_origin")
+        click.echo(
+            f"✓ Removed {relation} edge to '{target_id}' "
+            f"(previous origin: {prev})"
+        )
+    else:
+        click.echo(f"• No change: {relation} edge to '{target_id}' not present")
+    ctx.exit(0)
 
 
 @links.command("review")
@@ -3821,10 +3973,14 @@ def analysis(ctx):
 @click.option("--title", required=True, help="Analysis title.")
 @click.option("--client", required=True, help="Client name.")
 @click.option("--engagement", required=True, help="Engagement name.")
-@click.option("--draws-from", "draws_from", multiple=True, help="Registry document ID to add to draws_from.")
-@click.option("--depends-on", "depends_on", multiple=True, help="Registry document ID to add to depends_on.")
+@click.option("--draws-from", "draws_from", multiple=True,
+              help="Registry document ID this analysis draws_from (evidence/input). Repeatable.")
+@click.option("--depends-on", "depends_on", multiple=True,
+              help="Registry document ID this analysis depends_on (context). Repeatable.")
 @click.option("--target", type=click.Path(path_type=Path), default=None,
               help="Override target path or directory.")
+@click.option("--json", "json_output", is_flag=True, default=False,
+              help="Emit a deterministic JSON envelope.")
 @click.pass_context
 def analysis_init_cmd(
     ctx,
@@ -3835,28 +3991,115 @@ def analysis_init_cmd(
     draws_from: tuple[str, ...],
     depends_on: tuple[str, ...],
     target: Optional[Path],
+    json_output: bool,
 ):
-    """Create a source-less managed analysis note."""
-    from .analysis_docs import create_analysis_document
+    """Create a source-less managed analysis document.
+
+    Relations are directional: `--depends-on ID` stores THIS analysis
+    --depends_on--> ID (context it needs); `--draws-from ID` stores THIS analysis
+    --draws_from--> ID (evidence/input it uses). Both options are repeatable and
+    take exact registered document ids. Each supplied relation is recorded as an
+    operator-authored provenance receipt. The document is created review_status:
+    flagged; author further edges from it with `folio links add`.
+    """
+    from .analysis_docs import ANALYSIS_SPEC
+    from .envelope import CaptureError, render_envelope, success_envelope
+    from .managed_docs import create_managed_document
 
     config = ctx.obj["config"]
     try:
-        analysis_id, output_path = create_analysis_document(
-            config,
-            subtype=subtype,
-            title=title,
-            client=client,
-            engagement=engagement,
-            draws_from=list(draws_from),
-            depends_on=list(depends_on),
-            target=target,
+        res = create_managed_document(
+            config, spec=ANALYSIS_SPEC, subtype=subtype, title=title,
+            client=client, engagement=engagement, draws_from=list(draws_from),
+            depends_on=list(depends_on), target=target,
         )
-    except (FileExistsError, ValueError) as e:
-        click.echo(f"✗ {e}", err=True)
-        sys.exit(1)
+    except CaptureError as err:
+        _emit_capture_error(ctx, "analysis.init", err, json_output)
+        return
+    except ValueError as e:
+        _emit_capture_error(ctx, "analysis.init",
+                            CaptureError("target_not_found", str(e)), json_output)
+        return
 
-    click.echo(f"✓ Created analysis document: {output_path}")
-    click.echo(f"  ID: {analysis_id}")
+    if json_output:
+        click.echo(render_envelope(success_envelope(res.command, res.to_result_payload())))
+    else:
+        click.echo(f"✓ Created analysis document: {res.output_path_rel}")
+        click.echo(f"  ID: {res.doc_id}")
+        click.echo(f"  {res.flagged_note}")
+    ctx.exit(0)
+
+
+@cli.group()
+@click.pass_context
+def deliverable(ctx):
+    """Managed deliverable document commands."""
+    pass
+
+
+@deliverable.command("init")
+@click.argument("subtype", type=click.Choice(["deck", "memo", "model", "recommendation"]))
+@click.option("--title", required=True, help="Deliverable title.")
+@click.option("--client", required=True, help="Client name.")
+@click.option("--engagement", required=True, help="Engagement name.")
+@click.option("--authority", type=click.Choice(["captured", "analyzed", "aligned", "decided"]),
+              default="captured", show_default=True,
+              help="Authority tier (higher tiers require this explicit option).")
+@click.option("--draws-from", "draws_from", multiple=True,
+              help="Registry document ID this deliverable draws_from (analysis/evidence). Repeatable.")
+@click.option("--depends-on", "depends_on", multiple=True,
+              help="Registry document ID this deliverable depends_on (context). Repeatable.")
+@click.option("--target", type=click.Path(path_type=Path), default=None,
+              help="Override target path or directory.")
+@click.option("--json", "json_output", is_flag=True, default=False,
+              help="Emit a deterministic JSON envelope.")
+@click.pass_context
+def deliverable_init_cmd(
+    ctx,
+    subtype: str,
+    title: str,
+    client: str,
+    engagement: str,
+    authority: str,
+    draws_from: tuple[str, ...],
+    depends_on: tuple[str, ...],
+    target: Optional[Path],
+    json_output: bool,
+):
+    """Create a source-less managed deliverable document.
+
+    Subtype is one of deck / memo / model / recommendation. Relations are
+    directional (`--draws-from ID` stores THIS deliverable --draws_from--> ID;
+    `--depends-on ID` stores --depends_on--> ID); both options are repeatable and
+    take exact registered ids. The document is created status: active,
+    curation_level: L1, review_status: flagged (deliverable_requires_review) with
+    a DRAFT scaffold — it is not an approved or complete deliverable.
+    """
+    from .deliverable_docs import create_deliverable_document
+    from .envelope import CaptureError, render_envelope, success_envelope
+
+    config = ctx.obj["config"]
+    try:
+        res = create_deliverable_document(
+            config, subtype=subtype, title=title, client=client,
+            engagement=engagement, authority=authority,
+            draws_from=list(draws_from), depends_on=list(depends_on), target=target,
+        )
+    except CaptureError as err:
+        _emit_capture_error(ctx, "deliverable.init", err, json_output)
+        return
+    except ValueError as e:
+        _emit_capture_error(ctx, "deliverable.init",
+                            CaptureError("target_not_found", str(e)), json_output)
+        return
+
+    if json_output:
+        click.echo(render_envelope(success_envelope(res.command, res.to_result_payload())))
+    else:
+        click.echo(f"✓ Created deliverable document: {res.output_path_rel}")
+        click.echo(f"  ID: {res.doc_id}  (authority: {res.authority})")
+        click.echo(f"  {res.flagged_note}")
+    ctx.exit(0)
 
 
 def main():

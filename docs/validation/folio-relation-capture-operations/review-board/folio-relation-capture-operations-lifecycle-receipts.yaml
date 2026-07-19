@@ -1,0 +1,361 @@
+# Lifecycle receipt inventory — folio-relation-capture-operations
+#
+# Provider-limited fallback contract. Every review/verifier seat below ran as
+# an isolated, adversarially-prompted Claude-family SUBAGENT session distinct
+# from the claude-opus authoring session — genuine independent review, but NOT
+# via the framework's cross-provider dispatch harness. External review/verifier
+# providers (Codex/OpenAI, Gemini/Google) were harness-blocked by the read-only,
+# cross-provider-forbidding route profile (.llm-dev/routes.yaml); glm is absent.
+# strict_p3_certified: false.
+#
+# HONEST DISCLOSURE: the peer (claude-sonnet), product (claude-sonnet-ux), and
+# claude-sonnet verifier seats carry blocked_family_ref: assigned_model_not_dispatched
+# (they ran claude-sonnet subagents, not the framework-dispatched model), which does
+# NOT resolve to a declared harness_blocked_families entry. As a result
+# `verify-lifecycle --mode provider-limited-fallback` will honestly report this run
+# as provider-limited INCOMPLETE (non-zero exit). This is expected and disclosed.
+# Raw framework transcripts do not exist for subagent sessions; the .raw/ stubs
+# record this per the AGENTS.md chat-log platform exception, and the seat artifact
+# files themselves are the review evidence.
+schema_version: 2
+deliverable_id: folio-relation-capture-operations
+strict_p3_certified: false
+fallback_evidence_mode: provider_limited_fallback
+receipts:
+- run_id: folio-relation-capture-operations-B.1-claude-sonnet-peer
+  deliverable_id: folio-relation-capture-operations
+  phase: B.1
+  round: 1
+  role: peer
+  family: claude-sonnet
+  assigned_family: claude-sonnet
+  provider: anthropic
+  template_id: 03-review-board-peer
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-B.1-claude-sonnet-peer.md
+  output_artifact_sha256: e3db022e70364eeeb6f04b5811e47de5740c30b543a53b8a73b838cfe529d17b
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-B.1-claude-sonnet-peer.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet seat ran as an isolated claude-sonnet subagent (same
+      family tier), not a separate framework dispatch. Not an external-provider
+      blockage, so this ref does not resolve to a declared blocked family.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-B.1-codex-alignment
+  deliverable_id: folio-relation-capture-operations
+  phase: B.1
+  round: 1
+  role: alignment
+  family: claude-sonnet
+  assigned_family: codex
+  provider: anthropic
+  template_id: 03-review-board-alignment
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-B.1-codex-alignment.md
+  output_artifact_sha256: a1f71237770058ae679b3f0c4b447280cbdc2d614e8f6d49315dbf0f2372e72d
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-B.1-codex-alignment.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: codex
+    note: >-
+      External provider (codex) route-blocked; ran an isolated claude-sonnet
+      subagent session. Resolves to a declared harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-B.1-gemini-adversarial
+  deliverable_id: folio-relation-capture-operations
+  phase: B.1
+  round: 1
+  role: adversarial
+  family: claude-sonnet
+  assigned_family: gemini
+  provider: anthropic
+  template_id: 03-review-board-adversarial
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-B.1-gemini-adversarial.md
+  output_artifact_sha256: 23dcab451a865dca60c584d23d2bd5193be34a412599cec125d2ec7a3b7373bb
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-B.1-gemini-adversarial.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: gemini
+    note: >-
+      External provider (gemini) route-blocked; ran an isolated claude-sonnet
+      subagent session. Resolves to a declared harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-B.1-claude-sonnet-ux-product
+  deliverable_id: folio-relation-capture-operations
+  phase: B.1
+  round: 1
+  role: product
+  family: claude-sonnet
+  assigned_family: claude-sonnet-ux
+  provider: anthropic
+  template_id: 03-review-board-product
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-B.1-claude-sonnet-ux-product.md
+  output_artifact_sha256: 06a9fabd40655717a17d7831592a7928e21c55ef8da162d687c57209a24b1e71
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-B.1-claude-sonnet-ux-product.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet-ux seat ran as an isolated claude-sonnet subagent (same
+      family tier), not a separate framework dispatch. Not an external-provider
+      blockage, so this ref does not resolve to a declared blocked family.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-B.2-claude-sonnet-peer
+  deliverable_id: folio-relation-capture-operations
+  phase: B.2
+  round: 1
+  role: peer
+  family: claude-sonnet
+  assigned_family: claude-sonnet
+  provider: anthropic
+  template_id: 03-review-board-peer
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-B.2-claude-sonnet-peer.md
+  output_artifact_sha256: 57d9ace743356ca70022893a4d8fb688f3aa41c9c809228e61b91fde82844022
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-B.2-claude-sonnet-peer.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet seat ran as an isolated claude-sonnet subagent (same
+      family tier), not a separate framework dispatch. Not an external-provider
+      blockage, so this ref does not resolve to a declared blocked family.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-B.2-codex-alignment
+  deliverable_id: folio-relation-capture-operations
+  phase: B.2
+  round: 1
+  role: alignment
+  family: claude-sonnet
+  assigned_family: codex
+  provider: anthropic
+  template_id: 03-review-board-alignment
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-B.2-codex-alignment.md
+  output_artifact_sha256: e7c8dab49397e4df9ba626c1900adbee09df1e261aced4770717b951b35983cb
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-B.2-codex-alignment.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: codex
+    note: >-
+      External provider (codex) route-blocked; ran an isolated claude-sonnet
+      subagent session. Resolves to a declared harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-B.2-gemini-adversarial
+  deliverable_id: folio-relation-capture-operations
+  phase: B.2
+  round: 1
+  role: adversarial
+  family: claude-sonnet
+  assigned_family: gemini
+  provider: anthropic
+  template_id: 03-review-board-adversarial
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-B.2-gemini-adversarial.md
+  output_artifact_sha256: 417e5869316db3bad7bc2d859e1ebf15615bf37927808f7f042d9ff8c3d97e9c
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-B.2-gemini-adversarial.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: gemini
+    note: >-
+      External provider (gemini) route-blocked; ran an isolated claude-sonnet
+      subagent session. Resolves to a declared harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-B.2-claude-sonnet-ux-product
+  deliverable_id: folio-relation-capture-operations
+  phase: B.2
+  round: 1
+  role: product
+  family: claude-sonnet
+  assigned_family: claude-sonnet-ux
+  provider: anthropic
+  template_id: 03-review-board-product
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-B.2-claude-sonnet-ux-product.md
+  output_artifact_sha256: 40ccadf826b5e72a3a3b2dff5b962388714a10338371ccc524a78ba607d58807
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-B.2-claude-sonnet-ux-product.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet-ux seat ran as an isolated claude-sonnet subagent (same
+      family tier), not a separate framework dispatch. Not an external-provider
+      blockage, so this ref does not resolve to a declared blocked family.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-D.2-claude-sonnet-peer
+  deliverable_id: folio-relation-capture-operations
+  phase: D.2
+  round: 1
+  role: peer
+  family: claude-sonnet
+  assigned_family: claude-sonnet
+  provider: anthropic
+  template_id: 03-review-board-peer
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.2-claude-sonnet-peer.md
+  output_artifact_sha256: 19137562216d8ea22928d585e11af5b44af33f074c6a340baf8f88d4e3368248
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.2-claude-sonnet-peer.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet seat ran as an isolated claude-sonnet subagent (same
+      family tier), not a separate framework dispatch. Not an external-provider
+      blockage, so this ref does not resolve to a declared blocked family.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-D.2-codex-alignment
+  deliverable_id: folio-relation-capture-operations
+  phase: D.2
+  round: 1
+  role: alignment
+  family: claude-sonnet
+  assigned_family: codex
+  provider: anthropic
+  template_id: 03-review-board-alignment
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.2-codex-alignment.md
+  output_artifact_sha256: 56b4443917058b332d956287b7300567a80dff91cdd551a9980b059f8c70edb8
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.2-codex-alignment.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: codex
+    note: >-
+      External provider (codex) route-blocked; ran an isolated claude-sonnet
+      subagent session. Resolves to a declared harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-D.2-gemini-adversarial
+  deliverable_id: folio-relation-capture-operations
+  phase: D.2
+  round: 1
+  role: adversarial
+  family: claude-sonnet
+  assigned_family: gemini
+  provider: anthropic
+  template_id: 03-review-board-adversarial
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.2-gemini-adversarial.md
+  output_artifact_sha256: 702a69bb1cd42d72e242a199606da71a0d1d0a09a85eb0e441552690ef65db3b
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.2-gemini-adversarial.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: gemini
+    note: >-
+      External provider (gemini) route-blocked; ran an isolated claude-sonnet
+      subagent session. Resolves to a declared harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-D.2-claude-sonnet-ux-product
+  deliverable_id: folio-relation-capture-operations
+  phase: D.2
+  round: 1
+  role: product
+  family: claude-sonnet
+  assigned_family: claude-sonnet-ux
+  provider: anthropic
+  template_id: 03-review-board-product
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.2-claude-sonnet-ux-product.md
+  output_artifact_sha256: 77a37785deedbaaaac5608b07d6db4af8cd7d2fc3318b71e6020ef341c212970
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.2-claude-sonnet-ux-product.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet-ux seat ran as an isolated claude-sonnet subagent (same
+      family tier), not a separate framework dispatch. Not an external-provider
+      blockage, so this ref does not resolve to a declared blocked family.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-D.5-claude-sonnet-verifier
+  deliverable_id: folio-relation-capture-operations
+  phase: D.5
+  round: 1
+  role: verifier
+  family: claude-sonnet
+  assigned_family: claude-sonnet
+  provider: anthropic
+  template_id: 05-verification
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.5-claude-sonnet-verifier.md
+  output_artifact_sha256: fc66d3d8b15ef62218bca2266d99be468bbb0d3f0dbc3a4566907fde9544f6e9
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.5-claude-sonnet-verifier.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: assigned_model_not_dispatched
+    note: >-
+      Assigned claude-sonnet seat ran as an isolated claude-sonnet subagent (same
+      family tier), not a separate framework dispatch. Not an external-provider
+      blockage, so this ref does not resolve to a declared blocked family.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-D.5-codex-verifier
+  deliverable_id: folio-relation-capture-operations
+  phase: D.5
+  round: 1
+  role: verifier
+  family: claude-sonnet
+  assigned_family: codex
+  provider: anthropic
+  template_id: 05-verification
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.5-codex-verifier.md
+  output_artifact_sha256: 4b69ef3ee0a952dd4acab82fdd095fff51ed109c450dcb09b4f62d46966a2d04
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.5-codex-verifier.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: codex
+    note: >-
+      External provider (codex) route-blocked; ran an isolated claude-sonnet
+      subagent session. Resolves to a declared harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+- run_id: folio-relation-capture-operations-D.5-gemini-verifier
+  deliverable_id: folio-relation-capture-operations
+  phase: D.5
+  round: 1
+  role: verifier
+  family: claude-sonnet
+  assigned_family: gemini
+  provider: anthropic
+  template_id: 05-verification
+  output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.5-gemini-verifier.md
+  output_artifact_sha256: a0a77d342bd80733e02598a87504015d7872749f9fa4402aa363d854dc1c00bf
+  transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.5-gemini-verifier.raw.txt
+  exit_code: 0
+  strict_p3_candidate: false
+  provider_limited_fallback: true
+  fallback_disclosure:
+    blocked_family_ref: gemini
+    note: >-
+      External provider (gemini) route-blocked; ran an isolated claude-sonnet
+      subagent session. Resolves to a declared harness_blocked_families entry.
+    blocked_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blocked_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34

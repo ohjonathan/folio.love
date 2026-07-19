@@ -1,0 +1,7 @@
+Provider-limited fallback seat transcript stub.
+seat: B.2 peer (assigned claude-sonnet); actual: claude-sonnet subagent session.
+This seat ran as an isolated, adversarially-prompted Claude-family subagent,
+distinct from the claude-opus authoring session. The framework dispatch harness
+was not used, so no framework raw transcript exists; the verdict artifact
+folio-relation-capture-operations-B.2-claude-sonnet-peer.md is the review evidence. External-provider dispatch was route-blocked
+(.llm-dev/routes.yaml; see external_provider_blockage.md). Not strict-P3.
