@@ -266,3 +266,70 @@ def test_cli_init_corrupt_registry_invalid_target_json_one_envelope(tmp_path):
     assert env["ok"] is False and env["error"]["code"] == "target_not_found"
     assert "Traceback" not in r.output and "Traceback" not in r.stderr
     assert r.stderr.strip() == ""
+
+
+# --------------------------------------------------------------------------- #
+# Corrective pass 3 (PR #97): invalid-UTF-8 target, dir-creation failure,
+# truthful rollback (manual_required)
+# --------------------------------------------------------------------------- #
+
+def test_init_target_invalid_utf8_is_frontmatter_corrupt(tmp_path):
+    cfg, lib = _cfg(tmp_path)
+    bad = lib / "ClientA/e1/evidence/badutf.md"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_bytes(b"---\nid: badutf\ntype: evidence\nclient: ClientA\n"
+                    b"engagement: e1\n---\n\n\xff\xfe invalid\n")
+    (lib / "registry.json").write_text(json.dumps({"_schema_version": 2, "updated_at": "x", "decks": {
+        "badutf": {"id": "badutf", "title": "B", "type": "evidence",
+                   "markdown_path": "ClientA/e1/evidence/badutf.md", "deck_dir": "ClientA/e1/evidence",
+                   "client": "ClientA", "engagement": "e1", "review_status": "active", "modified": "2026-07-01"}}}))
+    with pytest.raises(CaptureError) as ei:
+        create_deliverable_document(cfg, subtype="deck", title="D", client="ClientA",
+                                    engagement="e1", draws_from=["badutf"])
+    assert ei.value.code == "frontmatter_corrupt"
+    assert str(lib) not in ei.value.message
+
+
+def test_init_parent_is_regular_file_is_write_failed_rolled_back(tmp_path):
+    from folio.naming import sanitize_token
+    cfg, lib = _cfg(tmp_path)
+    _valid_empty_registry(lib)
+    blocker = lib / sanitize_token("Blocker")     # a regular file where a dir is expected
+    blocker.write_text("i am a file, not a directory")
+    with pytest.raises(CaptureError) as ei:
+        create_deliverable_document(cfg, subtype="deck", title="D", client="Blocker", engagement="e1")
+    assert ei.value.code == "write_failed"
+    assert ei.value.extra.get("recovery") == "rolled_back"
+    assert blocker.is_file() and blocker.read_text() == "i am a file, not a directory"  # untouched
+    assert not any(lib.rglob("*.md"))
+
+
+def test_cli_init_parent_is_regular_file_json_one_envelope(tmp_path):
+    from click.testing import CliRunner
+    from folio.cli import cli
+    from folio.naming import sanitize_token
+    cfg, lib = _cfg(tmp_path)
+    _valid_empty_registry(lib)
+    (lib / sanitize_token("Blocker")).write_text("file")
+    r = CliRunner().invoke(cli, ["--config", str(tmp_path / "folio.yaml"), "deliverable", "init",
+                                 "deck", "--title", "D", "--client", "Blocker", "--engagement", "e1", "--json"])
+    assert r.exit_code == 1
+    env = json.loads(r.output)
+    assert env["ok"] is False and env["error"]["code"] == "write_failed"
+    assert "Traceback" not in r.output and "Traceback" not in r.stderr
+    assert r.stderr.strip() == ""
+
+
+def test_init_rmdir_failure_reports_manual_required(tmp_path, monkeypatch):
+    from pathlib import Path as _P
+    cfg, lib = _cfg(tmp_path)
+    _valid_empty_registry(lib)
+    from folio.tracking import registry as registry_mod
+    monkeypatch.setattr(registry_mod, "save_registry",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(_P, "rmdir",
+                        lambda self: (_ for _ in ()).throw(OSError("rmdir blocked")))
+    with pytest.raises(CaptureError) as ei:
+        create_deliverable_document(cfg, subtype="deck", title="Nested", client="NewClient", engagement="NewEng")
+    assert ei.value.code == "write_failed"
+    assert ei.value.extra.get("recovery") == "manual_required"

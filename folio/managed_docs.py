@@ -207,7 +207,14 @@ def _target_meta(library_root: Path, entry: dict, target_id: str) -> dict:
             "frontmatter_corrupt",
             f"target document for '{target_id}' is missing on disk.",
         )
-    fm = _parse_frontmatter_from_content(target_md.read_text(encoding="utf-8"))
+    try:
+        raw = target_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target '{target_id}' is unreadable or not valid UTF-8.",
+        )
+    fm = _parse_frontmatter_from_content(raw)
     if not isinstance(fm, dict):
         raise CaptureError(
             "frontmatter_corrupt",
@@ -323,33 +330,72 @@ def create_managed_document(config: FolioConfig, *, spec: ManagedDocSpec,
             # Track exactly which parent directories this operation creates, so
             # rollback removes only them (empty) and never a pre-existing dir.
             created_dirs = _dirs_to_create(library_root, output_path.parent)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_paths = (
+                output_path.with_suffix(output_path.suffix + ".tmp"),
+                output_path.with_suffix(output_path.suffix + ".rollback.tmp"),
+            )
 
-            def _rollback_fs():
-                """Remove the created document and only the dirs we created
-                (deepest-first, only if empty). Best-effort; reports failure."""
-                doc_ok = True
+            def _rollback_fs() -> bool:
+                """Return True only if the library is provably back to its
+                pre-command state: the created document is absent, no temp files
+                remain, and every directory THIS operation created is absent
+                (empty-and-removed). A pre-existing directory is never removed. Any
+                residual path or removal error returns False (-> manual_required)."""
+                ok = True
+                # Truth is the residual-existence check, not the removal call:
+                # unlink can raise NotADirectoryError (a parent component is a
+                # file) where the path provably cannot exist — that is not a
+                # rollback failure. Only a path that still EXISTS afterward is.
                 try:
                     output_path.unlink(missing_ok=True)
                 except OSError:
-                    doc_ok = False
+                    pass
+                if output_path.exists():
+                    ok = False
+                for tmp in tmp_paths:
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    if tmp.exists():
+                        ok = False
                 for d in created_dirs:  # deepest-first
                     try:
                         if d.exists() and not any(d.iterdir()):
                             d.rmdir()
                     except OSError:
                         pass
-                return doc_ok
+                    if d.exists():
+                        ok = False
+                return ok
+
+            def _write_failed(message_stub: str, exc: BaseException):
+                recovered = _rollback_fs()
+                if recovered:
+                    raise CaptureError(
+                        "write_failed",
+                        f"{message_stub} for '{doc_id}'; the change was rolled back "
+                        f"and the library is consistent.",
+                        extra={"recovery": "rolled_back"},
+                    ) from exc
+                raise CaptureError(
+                    "write_failed",
+                    f"{message_stub} for '{doc_id}' AND rollback could not fully "
+                    f"restore the pre-command state; MANUAL RECOVERY REQUIRED.",
+                    extra={"recovery": "manual_required"},
+                ) from exc
+
+            # Directory creation is part of the transaction: a parent component
+            # that is a regular file raises NotADirectoryError (an OSError).
+            try:
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                _write_failed("failed to create the output directory", exc)
 
             try:
                 _atomic_write_text(output_path, content)
             except OSError as exc:
-                _rollback_fs()  # doc write may have left a partial/empty dir tree
-                raise CaptureError(
-                    "write_failed",
-                    f"failed to write document '{doc_id}'; no changes applied.",
-                    extra={"recovery": "rolled_back"},
-                ) from exc
+                _write_failed("failed to write the document", exc)
 
             entry = RegistryEntry(
                 id=doc_id, title=title, markdown_path=md_rel, deck_dir=deck_dir_rel,
@@ -364,20 +410,7 @@ def create_managed_document(config: FolioConfig, *, spec: ManagedDocSpec,
                 # failure leaves the original registry bytes exactly as they were.
                 registry_mod.save_registry(registry_path, registry_data)
             except OSError as exc:
-                if not _rollback_fs():
-                    raise CaptureError(
-                        "write_failed",
-                        f"registry write failed AND document rollback failed for "
-                        f"'{doc_id}'; the library may be inconsistent — MANUAL "
-                        f"RECOVERY REQUIRED.",
-                        extra={"recovery": "manual_required"},
-                    ) from exc
-                raise CaptureError(
-                    "write_failed",
-                    f"registry write failed for '{doc_id}'; the created document "
-                    f"and directories were removed and the library is consistent.",
-                    extra={"recovery": "rolled_back"},
-                ) from exc
+                _write_failed("registry write failed", exc)
 
             return ManagedDocResult(
                 command=spec.command, doc_id=doc_id, output_path=output_path,

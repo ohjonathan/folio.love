@@ -106,7 +106,7 @@ recomputed their `output_artifact_sha256` in the lifecycle receipt inventory.
 **Scan criterion + result** (every file changed by PR #97 vs `origin/main`, 68
 files):
 - Actual machine paths matching `/Users/<name>/…`: **0**.
-- Bare username `Jonathan_Oh`: **0**.
+- Known workstation username: **0** actual occurrences.
 - OneDrive / CloudStorage / corpus tokens (client/engagement names): **0**.
 - Credentials / private keys (real values; excludes the manifest's declared
   `forbidden_symbols`): **0**.
@@ -135,3 +135,76 @@ scenarios** pass; `git diff --check` clean; markdown links valid; `scripts/llm-d
 verify` PASS; `gate-preflight --all` PASS; `verify-lifecycle
 --mode provider-limited-fallback` = provider-limited INCOMPLETE (expected;
 strict P3 not certified); `ontos doctor` 0 failures.
+
+---
+
+# Final corrective pass — structured-I/O & recovery reporting
+
+A further blocking review found four remaining failure-handling / reporting gaps
+(the earlier data-loss, missing-registry, containment, transaction, and
+machine-path fixes above are preserved). Fixed on the same branch with normal
+commits; no corpus access, no rerun of field validation (these changes affect
+failure handling only).
+
+## 1. Unreadable / invalid-UTF-8 frontmatter → domain error
+
+**Root cause:** the target readers (and the source reader) called
+`read_text(encoding="utf-8")` with no handling, so invalid UTF-8 or a read error
+raised a raw `UnicodeDecodeError` / `OSError`.
+
+**Fix:** `folio/capture.py::_read_source_doc`, `folio/capture.py::_target_meta`,
+and `folio/managed_docs.py::_target_meta` now wrap the read in
+`except (OSError, UnicodeError)` → `CaptureError("frontmatter_corrupt", …)`,
+echoing only the operator-supplied source/target id (no traceback, no absolute
+path, no content excerpt). Under `--json` exactly one envelope is emitted.
+
+**Regression:** `test_capture.test_add_target_invalid_utf8_is_frontmatter_corrupt`,
+`test_add_source_invalid_utf8_is_frontmatter_corrupt`,
+`test_cli_add_target_invalid_utf8_json_one_envelope`,
+`test_managed_docs.test_init_target_invalid_utf8_is_frontmatter_corrupt`.
+
+## 2. Directory-creation failure → structured & rollback-safe
+
+**Root cause:** `output_path.parent.mkdir(...)` sat outside the protected write
+block, so a parent component that is a regular file raised a raw
+`NotADirectoryError`.
+
+**Fix:** `managed_docs.create_managed_document` now performs the `mkdir` inside
+the transaction; a failure becomes `CaptureError("write_failed", …)` with cleanup
+of any directory this command created, `recovery: rolled_back` when the
+pre-command state is fully restored (else `manual_required`). Pre-existing
+directories are never removed; original registry bytes are preserved.
+
+**Regression:** `test_managed_docs.test_init_parent_is_regular_file_is_write_failed_rolled_back`,
+`test_cli_init_parent_is_regular_file_json_one_envelope`.
+
+## 3. Truthful rollback status
+
+**Root cause:** `_rollback_fs()` reported success based only on document deletion
+and ignored directory-removal failures.
+
+**Fix:** `_rollback_fs()` now returns success only when the created document is
+absent, no temp files remain, and every directory this operation created is
+absent — otherwise it returns failure and the caller surfaces
+`write_failed` / `recovery: manual_required`. Truth is the residual-existence
+check, not the removal call (an `unlink`/`rmdir` that raises where the path
+provably cannot exist is not a failure). Applied uniformly after
+directory-creation, document-write, and registry-write failures.
+
+**Regression:** `test_managed_docs.test_init_rmdir_failure_reports_manual_required`
+(forces `Path.rmdir()` to fail and asserts `manual_required`), plus the
+`rolled_back` assertions in the item-2 tests and the existing
+`test_init_registry_failure_after_doc_rolls_back_doc_and_created_dirs`.
+
+## 4. Redaction-report contradiction
+
+**Root cause:** the §5 scan result named the literal workstation username while
+asserting zero occurrences of it.
+
+**Fix:** replaced with "Known workstation username: 0 actual occurrences." The
+generic-vs-actual `/Users/<name>/…` distinction is retained. Re-scan of every
+changed file: **0** actual machine paths, **0** literal-username occurrences,
+**0** OneDrive/CloudStorage/corpus tokens, **0** credentials; the 4 generic
+`` `/Users/` `` mentions remain (redaction-rule descriptions / a `<op>`
+placeholder), which are not machine paths. No hashed review-board artifact was
+edited, so no receipt hash changed.

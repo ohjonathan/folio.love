@@ -108,7 +108,13 @@ def _read_source_doc(library_root: Path, entry: dict, source_id: str) -> tuple[P
             "frontmatter_corrupt",
             f"source document for '{source_id}' is missing on disk.",
         )
-    content = source_md.read_text(encoding="utf-8")
+    try:
+        content = source_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"source '{source_id}' is unreadable or not valid UTF-8.",
+        )
     fm = _parse_frontmatter_from_content(content)
     if not isinstance(fm, dict):
         raise CaptureError(
@@ -154,7 +160,14 @@ def _target_meta(library_root: Path, registry_data: dict, target_id: str) -> dic
             "frontmatter_corrupt",
             f"target document for '{target_id}' is missing on disk.",
         )
-    fm = _parse_frontmatter_from_content(target_md.read_text(encoding="utf-8"))
+    try:
+        raw = target_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target '{target_id}' is unreadable or not valid UTF-8.",
+        )
+    fm = _parse_frontmatter_from_content(raw)
     if not isinstance(fm, dict):
         raise CaptureError(
             "frontmatter_corrupt",

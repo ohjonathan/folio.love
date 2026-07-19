@@ -616,3 +616,55 @@ def test_add_target_id_mismatch_is_frontmatter_corrupt(tmp_path):
     with pytest.raises(CaptureError) as ei:
         capture.add_relationship(cfg, "a_src", "ev_same", relation="draws_from", reason="r")
     assert ei.value.code == "frontmatter_corrupt"
+
+
+# --------------------------------------------------------------------------- #
+# Corrective pass 3 (PR #97): unreadable / invalid-UTF-8 frontmatter
+# --------------------------------------------------------------------------- #
+
+def _register_target(lib, did, rel, **over):
+    reg = json.loads((lib / "registry.json").read_text())
+    e = {"id": did, "title": did, "type": "evidence", "markdown_path": rel,
+         "deck_dir": str(Path(rel).parent), "client": "ClientA", "engagement": "e1",
+         "review_status": "active", "modified": "2026-07-01"}
+    e.update(over)
+    reg["decks"][did] = e
+    (lib / "registry.json").write_text(json.dumps(reg))
+
+
+def test_add_target_invalid_utf8_is_frontmatter_corrupt(tmp_path):
+    cfg, _, lib = build_library(tmp_path)
+    bad = lib / "ClientA" / "e1" / "evidence" / "badutf.md"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_bytes(b"---\nid: badutf\ntype: evidence\nclient: ClientA\n"
+                    b"engagement: e1\n---\n\n\xff\xfe secret invalid bytes\n")
+    _register_target(lib, "badutf", "ClientA/e1/evidence/badutf.md")
+    with pytest.raises(CaptureError) as ei:
+        capture.add_relationship(cfg, "a_src", "badutf", relation="draws_from", reason="r")
+    assert ei.value.code == "frontmatter_corrupt"
+    assert str(lib) not in ei.value.message and "secret invalid bytes" not in ei.value.message
+
+
+def test_add_source_invalid_utf8_is_frontmatter_corrupt(tmp_path):
+    cfg, _, lib = build_library(tmp_path)
+    (lib / A_SRC).write_bytes(b"---\nid: a_src\ntype: analysis\nclient: ClientA\n"
+                              b"engagement: e1\n---\n\n\xff\xfe invalid\n")
+    with pytest.raises(CaptureError) as ei:
+        capture.add_relationship(cfg, "a_src", "ev_same", relation="draws_from", reason="r")
+    assert ei.value.code == "frontmatter_corrupt"
+    assert str(lib) not in ei.value.message
+
+
+def test_cli_add_target_invalid_utf8_json_one_envelope(tmp_path):
+    cfg, cfg_path, lib = build_library(tmp_path)
+    bad = lib / "ClientA" / "e1" / "evidence" / "badutf.md"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_bytes(b"---\nid: badutf\ntype: evidence\nclient: ClientA\nengagement: e1\n---\n\n\xff\xfe\n")
+    _register_target(lib, "badutf", "ClientA/e1/evidence/badutf.md")
+    r = _run(cfg_path, "links", "add", "a_src", "badutf", "--relation", "draws_from",
+             "--reason", "r", "--json")
+    assert r.exit_code == 1
+    env = json.loads(r.output)
+    assert env["ok"] is False and env["error"]["code"] == "frontmatter_corrupt"
+    assert "Traceback" not in r.output and "Traceback" not in r.stderr
+    assert r.stderr.strip() == ""
