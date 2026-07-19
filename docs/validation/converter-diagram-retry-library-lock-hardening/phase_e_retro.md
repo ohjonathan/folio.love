@@ -1,0 +1,64 @@
+---
+id: converter-diagram-retry-library-lock-hardening_phase_e_retro
+deliverable_id: converter-diagram-retry-library-lock-hardening
+phase: E
+role: retro
+family: claude-opus
+status: completed
+---
+
+# Phase E retro — converter diagram-retry library-lock hardening
+
+## What shipped
+
+`FolioConverter._refresh_deck_diagram_flags()` now serializes its deck-frontmatter
++ `registry.json` review-field refresh on the shared library lock, re-reads both
+stores inside the lock, writes atomically, and rolls the deck back to its exact
+prior bytes if the registry write fails. Lock contention surfaces as an
+operator-visible `folio convert` failure with no mutation and no traceback. The
+Markdown body is preserved byte-for-byte; provider/extraction/render work stays
+outside the lock. Closes the Phase-E follow-up recorded by
+`folio-relation-capture-operations` and the limitation noted in that deliverable's
+spec (§7 "Lock discipline").
+
+## What went well
+
+- **Reuse over reinvention.** The fix mirrors the already-hardened relation-
+  capture writer's correctness (byte-snapshot rollback, atomic tmp-then-replace,
+  lock-then-re-read) instead of inventing a new pattern. Existing `library_lock`,
+  `registry.save_registry`, and `_replace_leading_frontmatter` were reused as-is.
+- **Deterministic proofs.** All nine regressions use held-lock context managers,
+  a monkeypatched lock that injects a concurrent write on entry, and injected
+  `OSError` — no thread-timing races. Each maps 1:1 to a required invariant.
+- **Scope stayed tight.** Two source files touched; the non-retry `convert()`
+  path and the expensive conversion work were left unlocked by design. The
+  package version and graph schema were untouched.
+
+## What was hard / accepted limitations
+
+- **Provider-limited fallback.** External Codex/Gemini strict-P3 seats are
+  route-blocked by `.llm-dev/routes.yaml`; review ran as isolated Claude-family
+  sessions. `verify-lifecycle` honestly reports INCOMPLETE and maintainer review
+  is the gate. Not papered over. See `external_provider_blockage.md`.
+- **Narrow critical section.** Only the frontmatter+registry write is serialized;
+  a crash between sidecar emit and the refresh can still leave sidecars ahead of
+  the frontmatter. This is the intended minimal scope and matches the pre-existing
+  two-file hard-kill limitation; not a new gap.
+- **Eighth atomic-write copy.** Introduced a local atomic-write helper rather than
+  couple to a private cross-module helper or refactor all seven copies. Logged
+  below as follow-up.
+
+## Verification
+
+- Full credential-free suite: **2650 passed, 5 skipped** (baseline 2641/5 → +9
+  new hardening tests). Frozen Tier-4 graph scenarios green (no PR #97
+  regression). `git diff --check` clean. Manifest conformance (`scripts/llm-dev
+  verify`) passes; `verify-lifecycle --mode provider-limited-fallback` reports
+  the truthful incomplete state.
+
+## Follow-ups (out of scope here)
+
+- Consolidate the repo's per-module `_atomic_write*` copies (now eight, incl. the
+  two added here) into a single shared helper module.
+- If cross-provider review becomes runnable, re-adjudicate B.1/D.2/D.5 for
+  strict P3.

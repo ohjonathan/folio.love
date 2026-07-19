@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import json
+import re
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 import yaml
 from PIL import Image as PILImage
 
 from folio.config import FolioConfig
 from folio.converter import (
     FolioConverter,
+    _atomic_write_deck,
+    _read_existing_frontmatter,
     _recompute_diagram_review_flags,
     _replace_leading_frontmatter,
+    _write_deck_and_registry,
 )
+from folio.lock import LibraryLockError, library_lock
+from folio.tracking import registry
 from folio.output.diagram_notes import (
     build_note_basename,
     collect_diagram_retry_candidates,
@@ -349,6 +357,221 @@ class TestRefreshDeckDiagramFlags:
 
         data = registry.load_registry(registry_path)
         assert "diagram_review_required_slide_2" not in data["decks"]["deck-1"]["review_flags"]
+
+
+# ---------------------------------------------------------------------------
+# Diagram-retry refresh hardening: library-lock serialization + atomic rollback
+# ---------------------------------------------------------------------------
+
+
+def _raise_oserror(*_args, **_kwargs):
+    raise OSError("injected registry write failure")
+
+
+def _frontmatter_body(text: str) -> str:
+    """Return the Markdown body after the leading frontmatter block, using the
+    same fence match the converter uses so 'body byte-identical' is exact."""
+    return re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.DOTALL)
+
+
+def _build_hardening_deck(tmp_path):
+    """A registered deck whose frontmatter also carries unrelated, previously
+    authored fields (a canonical relation + an ``_llm_metadata`` receipt) so the
+    preservation invariants are meaningful."""
+    library = tmp_path / "library"
+    deck_dir = library / "evidence" / "deck"
+    deck_dir.mkdir(parents=True)
+    deck_md = deck_dir / "deck.md"
+    deck_md.write_text(
+        "---\n"
+        "id: deck-1\n"
+        "review_status: flagged\n"
+        "review_flags:\n"
+        "- diagram_review_required_slide_2\n"
+        "- unvalidated_claim_slide_5\n"
+        "depends_on:\n"
+        "- other-doc\n"
+        "_llm_metadata:\n"
+        "  links:\n"
+        "    authored_relationships:\n"
+        "    - relationship_id: rel-1\n"
+        "---\n\n# Deck\n\nBody preserved.\n",
+        encoding="utf-8",
+    )
+    registry_path = library / "registry.json"
+    registry.upsert_entry(registry_path, registry.RegistryEntry(
+        id="deck-1", title="Deck", markdown_path="evidence/deck/deck.md",
+        deck_dir="evidence/deck", review_status="flagged",
+        review_flags=["diagram_review_required_slide_2", "unvalidated_claim_slide_5"],
+    ))
+    converter = FolioConverter(FolioConfig(library_root=library))
+    return library, deck_md, registry_path, converter
+
+
+class TestRefreshDeckDiagramFlagsHardening:
+    """Regressions for the converter diagram-retry lock/atomicity hardening."""
+
+    def test_held_lock_blocks_refresh_and_leaves_state_byte_identical(self, tmp_path):
+        # Proof 1: a held library lock prevents the refresh; deck + registry
+        # remain byte-identical (contention raises before any read/write).
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        deck_before = deck_md.read_bytes()
+        reg_before = registry_path.read_bytes()
+
+        with library_lock(library.resolve(), "held"):
+            with pytest.raises(LibraryLockError):
+                converter._refresh_deck_diagram_flags(
+                    deck_md, {2: DiagramAnalysis(diagram_type="process")})
+
+        assert deck_md.read_bytes() == deck_before
+        assert registry_path.read_bytes() == reg_before
+
+    def test_frontmatter_reread_inside_lock_preserves_concurrent_update(
+        self, tmp_path, monkeypatch
+    ):
+        # Proof 2: frontmatter is re-read AFTER the lock is acquired, so an
+        # unrelated relation/authorship change committed by a concurrent writer
+        # at lock-acquire time is not overwritten (a pre-lock snapshot would
+        # drop it).
+        import folio.converter as conv
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+
+        @contextmanager
+        def injecting_lock(library_root, command_name):
+            content = deck_md.read_text(encoding="utf-8")
+            fm = _read_existing_frontmatter(deck_md)
+            fm["relates_to"] = ["late-arriving-doc"]
+            fm.setdefault("_llm_metadata", {})["injected"] = True
+            deck_md.write_text(
+                _replace_leading_frontmatter(content, fm), encoding="utf-8")
+            yield
+
+        monkeypatch.setattr(conv, "library_lock", injecting_lock)
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+
+        fm = _read_existing_frontmatter(deck_md)
+        # The concurrently-authored unrelated fields survive.
+        assert fm["relates_to"] == ["late-arriving-doc"]
+        assert fm["_llm_metadata"]["injected"] is True
+        # Pre-existing unrelated relation + receipt preserved.
+        assert fm["depends_on"] == ["other-doc"]
+        assert fm["_llm_metadata"]["links"]["authored_relationships"] == [
+            {"relationship_id": "rel-1"}]
+        # And the intended diagram flag change was still applied.
+        assert "diagram_review_required_slide_2" not in fm["review_flags"]
+
+    def test_success_updates_document_and_registry_consistently(self, tmp_path):
+        # Proof 3: a successful refresh updates the document and registry
+        # consistently (they agree on both review fields).
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+
+        fm = _read_existing_frontmatter(deck_md)
+        row = registry.load_registry(registry_path)["decks"]["deck-1"]
+        assert fm["review_flags"] == row["review_flags"]
+        assert fm["review_status"] == row["review_status"]
+        assert "diagram_review_required_slide_2" not in fm["review_flags"]
+        assert "unvalidated_claim_slide_5" in fm["review_flags"]
+        # Unrelated frontmatter preserved on the happy path too.
+        assert fm["depends_on"] == ["other-doc"]
+
+    def test_markdown_body_is_byte_identical(self, tmp_path):
+        # Proof 4: the Markdown body is preserved byte-for-byte.
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        body_before = _frontmatter_body(deck_md.read_text(encoding="utf-8"))
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+        after = deck_md.read_text(encoding="utf-8")
+        assert _frontmatter_body(after) == body_before
+        assert after.endswith("# Deck\n\nBody preserved.\n")
+
+    def test_registry_write_failure_rolls_back_document(self, tmp_path, monkeypatch):
+        # Proof 5: a registry-write failure after the document write restores the
+        # exact original document bytes and leaves the registry unchanged.
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        deck_before = deck_md.read_bytes()
+        reg_before = registry_path.read_bytes()
+        monkeypatch.setattr(registry, "save_registry", _raise_oserror)
+
+        with pytest.raises(RuntimeError, match="rolled back"):
+            converter._refresh_deck_diagram_flags(
+                deck_md, {2: DiagramAnalysis(diagram_type="process")})
+
+        assert deck_md.read_bytes() == deck_before
+        assert registry_path.read_bytes() == reg_before
+
+    def test_no_temp_files_after_success_and_handled_failure(
+        self, tmp_path, monkeypatch
+    ):
+        # Proof 6: operation-created temp files are absent after both success and
+        # a handled failure (registry's own persistent .lock is not asserted on).
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        deck_dir = deck_md.parent
+
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+        assert not (deck_dir / "deck.md.tmp").exists()
+        assert not (deck_dir / "deck.md.rollback.tmp").exists()
+
+        monkeypatch.setattr(registry, "save_registry", _raise_oserror)
+        with pytest.raises(RuntimeError):
+            converter._refresh_deck_diagram_flags(
+                deck_md, {3: DiagramAnalysis(diagram_type="process")})
+        assert not (deck_dir / "deck.md.tmp").exists()
+        assert not (deck_dir / "deck.md.rollback.tmp").exists()
+
+    def test_lock_released_after_success_and_failure(self, tmp_path, monkeypatch):
+        # Proof 7: the library lock is released after success and after a handled
+        # failure (re-acquisition succeeds and no .folio.lock lingers).
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        lock_file = library / ".folio.lock"
+
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+        assert not lock_file.exists()
+        with library_lock(library.resolve(), "probe-after-success"):
+            pass
+
+        monkeypatch.setattr(registry, "save_registry", _raise_oserror)
+        with pytest.raises(RuntimeError):
+            converter._refresh_deck_diagram_flags(
+                deck_md, {3: DiagramAnalysis(diagram_type="process")})
+        assert not lock_file.exists()
+        with library_lock(library.resolve(), "probe-after-failure"):
+            pass
+
+    def test_deck_only_write_when_id_not_registered(self, tmp_path):
+        # Preserves prior behavior: when the deck id is absent/unregistered the
+        # deck frontmatter is still refreshed and no registry row is invented.
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        # Point the deck at an id that isn't in the registry.
+        content = deck_md.read_text(encoding="utf-8")
+        fm = _read_existing_frontmatter(deck_md)
+        fm["id"] = "unregistered-deck"
+        deck_md.write_text(_replace_leading_frontmatter(content, fm), encoding="utf-8")
+        reg_before = registry_path.read_bytes()
+
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+
+        fm = _read_existing_frontmatter(deck_md)
+        assert "diagram_review_required_slide_2" not in fm["review_flags"]
+        # Registry untouched (no row for this id) and lock released.
+        assert registry_path.read_bytes() == reg_before
+        assert not (library / ".folio.lock").exists()
+
+    def test_non_retry_convert_path_does_not_use_the_locked_refresh(self):
+        # Proof 9: the lock-guarded refresh belongs only to the diagram-retry
+        # path; the normal conversion path never calls it (so the new lock has
+        # no effect on ordinary convert()). The full suite exercises real
+        # convert() flows, which would fail if this invariant were violated.
+        import inspect
+        convert_src = inspect.getsource(FolioConverter.convert)
+        convert_diagrams_src = inspect.getsource(FolioConverter.convert_diagrams)
+        assert "_refresh_deck_diagram_flags" not in convert_src
+        assert "_refresh_deck_diagram_flags" in convert_diagrams_src
 
 
 class TestConvertDiagramsOrchestration:

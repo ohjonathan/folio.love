@@ -718,6 +718,8 @@ def convert(ctx, source: str, note: str, client: str, engagement: str, target: s
         return
     converter = FolioConverter(config)
 
+    from .lock import LibraryLockError
+
     try:
         if diagram_retry_mode:
             retry_result = converter.convert_diagrams(
@@ -779,6 +781,12 @@ def convert(ctx, source: str, note: str, client: str, engagement: str, target: s
 
     except FileNotFoundError as e:
         click.echo(f"✗ Error: {e}", err=True)
+        sys.exit(1)
+    except LibraryLockError as e:
+        # Diagram-retry serializes its frontmatter+registry refresh on the
+        # library lock; contention is an operator-visible failure with no
+        # mutation and no traceback.
+        click.echo(f"✗ {e}", err=True)
         sys.exit(1)
     except Exception as e:
         click.echo(f"✗ Conversion failed: {e}", err=True)
