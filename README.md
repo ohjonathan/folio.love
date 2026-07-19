@@ -494,16 +494,17 @@ All three resolve one active `(client, engagement)` scope: `--scope CLIENT/ENGAG
 folio graph explain <id-or-title> [--scope CLIENT/ENGAGEMENT] [--include-flagged] [--limit N] [--json]
 
 # One deterministic shortest DIRECTED dependency path (depends_on + draws_from only)
-folio graph path <source> <target> [--relation depends_on|draws_from]... [--max-depth N]
-                 [--include-flagged] [--include-aggregation] [--cross-engagement] [--json]
+folio graph path <source> <target> [--scope CLIENT/ENGAGEMENT] [--relation depends_on|draws_from]...
+                 [--max-depth N] [--hub-threshold N] [--include-flagged] [--include-aggregation]
+                 [--cross-engagement] [--json]
 
 # Bounded reverse dependency impact set with hub suppression
-folio graph affected <id-or-title> [--relation ...]... [--max-depth N] [--limit N]
-                     [--hub-threshold N] [--include-flagged] [--include-aggregation]
-                     [--cross-engagement] [--json]
+folio graph affected <id-or-title> [--scope CLIENT/ENGAGEMENT] [--relation depends_on|draws_from]...
+                     [--max-depth N] [--limit N] [--hub-threshold N] [--include-flagged]
+                     [--include-aggregation] [--cross-engagement] [--json]
 ```
 
-`explain` audits all six relations; `path` and `affected` traverse only the two dependency relations (`depends_on`, `draws_from`) in stored direction — an edge is never silently reversed. `path` returns one shortest path plus a bounded count of additional paths; "no path" is a successful empty result. `affected` reverse-traverses, suppressing expansion of hubs (≥ `--hub-threshold` eligible dependents, default 50) while still listing them and disclosing hidden candidates. Flagged/digest/cross-engagement transit is excluded by default; `--include-flagged`, `--include-aggregation`, and `--cross-engagement` are independent opt-ins.
+`explain` audits all six relations; `path` and `affected` traverse only the two dependency relations (`depends_on`, `draws_from`) in stored direction — an edge is never silently reversed. Both apply **hub suppression measured in the traversal direction** (threshold `--hub-threshold N`, default 50, computed after relation/scope/flagged/aggregation filtering): `path` measures each node's eligible **forward out-degree** and does **not** expand a non-endpoint node whose out-degree meets the threshold, so raising or lowering `--hub-threshold` can change whether a path is found; `affected` applies the same rule in **reverse** (a node with `≥ --hub-threshold` eligible dependents is kept in the result but not expanded). **Exact source and target endpoints are never suppressed.** Discovered hubs are disclosed with their IDs, eligible fanout, and hidden candidate IDs. `path` returns one shortest path plus a bounded count of additional paths; "no path" is a successful empty result; `affected` reports, per affected node, one representative stored-direction path back to the seed computed over the same hub-suppressed reachable graph. Flagged/digest/cross-engagement transit is excluded by default; `--include-flagged`, `--include-aggregation`, and `--cross-engagement` are independent opt-ins.
 
 `--json` emits a stable graph envelope (`schema_version` `1.0`) whose default output is byte-identical across runs. Exit codes: `0` success (including no path / no affected documents), `1` domain error (scope, seed, endpoint, or graph-integrity), `2` CLI validation error. `graph doctor` additionally reports a high-severity `supersedes_cycle` finding when an in-scope version chain forms a cycle.
 

@@ -7,7 +7,7 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
 
 ## [Unreleased]
 
-## [v1.7.0] — Unreleased
+## [v1.7.0] — 2026-07-19
 
 ### Added
 
@@ -20,7 +20,10 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
     diagnostics.
   - `folio graph path <source> <target>` — one deterministic shortest **directed**
     dependency path over `depends_on` + `draws_from`, with a bounded count of
-    additional paths. "No path" is a successful empty result.
+    additional paths and bounded hub suppression: a non-endpoint node whose
+    eligible forward out-degree meets `--hub-threshold` is disclosed (id, fanout,
+    hidden candidates) but not expanded, so the threshold can change reachability;
+    exact source/target endpoints are exempt. "No path" is a successful empty result.
   - `folio graph affected <id-or-title>` — bounded, relation-aware reverse
     dependency impact set with hub suppression and hidden-candidate disclosure.
 - Active-engagement scope resolution (`--scope CLIENT/ENGAGEMENT`, then
@@ -41,6 +44,16 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
   market demand.
 
 ## [v1.6.0] — Unreleased
+
+> Status (2026-07-19): merged to `main` (version-bump commit `49ef735`, via
+> PR #88) but **never released as a distributable** — no `v1.6.0` git tag was
+> cut, and because PyPI publishing is strictly tag-gated it was never published
+> and no GitHub Release exists. The package version subsequently advanced to
+> `1.7.0` (commit `c1b85f3`), folding v1.6.0's changes into the v1.7.0 release
+> (dated 2026-07-19). A retroactive standalone `v1.6.0` tag is **not recommended** (it would
+> publish a superseded version to PyPI out of order); whether to record a
+> historical `v1.6.0` tag instead is a maintainer decision. This entry is
+> retained for changelog completeness.
 
 ### Added
 
