@@ -34,11 +34,11 @@ evidence_labels_used: [direct-run, static-inspection]
 2. `.venv/bin/python -m pytest tests/test_frontmatter.py tests/test_registry.py tests/test_links_cli.py tests/test_graph.py tests/test_graph_cli.py -q`
    → exit `0`. Output: `196 passed in 1.18s`.
 
-3. `git -C /Users/Jonathan_Oh/Developer/folio.love diff origin/main -- pyproject.toml`
+3. `git diff origin/main -- pyproject.toml`
    → exit `0`, zero lines of output (`wc -l` = 0). **Confirmed EMPTY** — no
    version bump on this branch.
 
-4. `git -C /Users/Jonathan_Oh/Developer/folio.love diff origin/main -- docs/specs/v1.7.0_folio_document_graph_operations_spec.md`
+4. `git diff origin/main -- docs/specs/v1.7.0_folio_document_graph_operations_spec.md`
    → exit `0`, zero lines of output (`wc -l` = 0). **Confirmed EMPTY** — the
    historical v1.7.0 spec is untouched by this branch.
 

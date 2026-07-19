@@ -55,6 +55,14 @@ def _today() -> str:
 # --------------------------------------------------------------------------- #
 
 def _load_registry_or_raise(registry_path: Path) -> dict:
+    # Fail closed: a missing registry is registry_corrupt for link mutations
+    # (never a valid empty library — that would misreport source_not_found).
+    if not registry_path.exists():
+        raise CaptureError(
+            "registry_corrupt",
+            "registry.json is missing; run `folio refresh` to build it before "
+            "authoring relations.",
+        )
     data = registry_mod.load_registry(registry_path)
     if data.get("_corrupt"):
         raise CaptureError(
@@ -116,25 +124,48 @@ def _read_source_doc(library_root: Path, entry: dict, source_id: str) -> tuple[P
 
 
 def _target_meta(library_root: Path, registry_data: dict, target_id: str) -> dict:
-    """Frontmatter-authoritative metadata for a target, registry as fallback.
+    """Frontmatter-authoritative metadata for a target (fails closed).
 
-    Reading the target's frontmatter to *classify* it never leaks it; callers
-    apply redact-after-classify for cross-client refusals.
+    Reads the target's frontmatter to *classify* it. On a containment violation
+    it raises ``path_escape`` and NEVER falls back to the (possibly stale)
+    registry row — otherwise a symlinked-outside target could be classified as
+    same-client. A missing / unreadable / malformed target, or one whose
+    frontmatter id disagrees with the registry id, raises ``frontmatter_corrupt``.
+    All messages echo only the operator-supplied target id (redact-after-
+    classify): no target title, scope, path, or outside content is disclosed.
     """
     entry = registry_data.get("decks", {}).get(target_id, {})
     markdown_path = entry.get("markdown_path")
-    if markdown_path:
-        target_md = library_root / markdown_path
-        try:
-            resolve_within_root(library_root, target_md)
-        except ValueError:
-            return dict(entry)
-        fm = _parse_frontmatter_from_content(
-            target_md.read_text(encoding="utf-8")
-        ) if target_md.exists() else None
-        if isinstance(fm, dict):
-            return fm
-    return dict(entry)
+    if not markdown_path:
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target '{target_id}' has no markdown path in the registry.",
+        )
+    target_md = library_root / markdown_path
+    try:
+        resolve_within_root(library_root, target_md)
+    except ValueError:
+        raise CaptureError(
+            "path_escape",
+            f"target '{target_id}' resolves outside the library root.",
+        )
+    if not target_md.exists():
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target document for '{target_id}' is missing on disk.",
+        )
+    fm = _parse_frontmatter_from_content(target_md.read_text(encoding="utf-8"))
+    if not isinstance(fm, dict):
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target '{target_id}' has unreadable or malformed frontmatter.",
+        )
+    if fm.get("id") != target_id:
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target '{target_id}' frontmatter id does not match the registry id.",
+        )
+    return fm
 
 
 # --------------------------------------------------------------------------- #

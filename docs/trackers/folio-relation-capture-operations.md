@@ -14,7 +14,8 @@
 | D.5 (verification) | 3 verifier families | pending | review-board/ | — | — |
 | D.6 (final approval) | claude-opus | pending | d6_final_approval.md | — | — |
 | Field validation | claude-opus | pending | docs/validation/tier4_relation_capture_field_validation_*.md | — | — |
-| E (retro) | claude-opus | pending | phase_e_retro.md | — | — |
+| E (retro) | claude-opus | complete | phase_e_retro.md | — | 2026-07-19 |
+| D.4b (corrective pass PR #97) | claude-opus | complete | corrective_pass_pr97.md | 5 blocking defects fixed + regression-guarded; full suite 2634 passed | 2026-07-19 |
 
 Review mode: **provider-limited fallback** (external Codex/Gemini seats
 route-blocked per `.llm-dev/routes.yaml`; strict P3 NOT certified; maintainer PR

@@ -1,5 +1,15 @@
 # Tier-4 Field Validation Report — Relation-Capture Operations
 
+> **Corrective-pass note (PR #97).** A later blocking review fixed five defects
+> (missing/corrupt-registry handling, fail-closed target containment,
+> transactional recovery, complete directory rollback, and D.5-artifact
+> redaction) — see
+> [`folio-relation-capture-operations/corrective_pass_pr97.md`](folio-relation-capture-operations/corrective_pass_pr97.md).
+> This field validation exercised a **present, valid** registry with in-scope,
+> non-symlinked targets, so none of the corrected code paths were on its command
+> paths and its tested workflow behavior is unchanged; per the corrective-pass
+> instruction it was **not** rerun and the source corpus was not re-accessed.
+
 - **Deliverable:** folio-relation-capture-operations
 - **Date:** 2026-07-19
 - **Validator:** claude-opus (orchestrator)

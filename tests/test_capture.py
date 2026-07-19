@@ -530,3 +530,89 @@ def test_cli_json_result_keys_stable(tmp_path):
              "--reason", "r", "--json")
     env = json.loads(r.output)
     assert set(env.keys()) == {"schema_version", "command", "ok", "result", "error"}
+
+
+# --------------------------------------------------------------------------- #
+# Corrective pass (PR #97): missing registry + fail-closed target containment
+# --------------------------------------------------------------------------- #
+
+def test_add_missing_registry_is_registry_corrupt(tmp_path):
+    cfg, _, lib = build_library(tmp_path)
+    (lib / "registry.json").unlink()
+    with pytest.raises(CaptureError) as ei:
+        capture.add_relationship(cfg, "a_src", "ev_same", relation="draws_from", reason="r")
+    assert ei.value.code == "registry_corrupt"
+
+
+def test_remove_missing_registry_is_registry_corrupt(tmp_path):
+    cfg, _, lib = build_library(tmp_path)
+    (lib / "registry.json").unlink()
+    with pytest.raises(CaptureError) as ei:
+        capture.remove_relationship(cfg, "a_src", "ev_same", relation="draws_from", reason="r")
+    assert ei.value.code == "registry_corrupt"
+
+
+def test_cli_add_missing_registry_json_one_envelope(tmp_path):
+    cfg, cfg_path, lib = build_library(tmp_path)
+    (lib / "registry.json").unlink()
+    r = _run(cfg_path, "links", "add", "a_src", "ev_same", "--relation", "draws_from",
+             "--reason", "r", "--json")
+    assert r.exit_code == 1
+    env = json.loads(r.output)               # exactly one JSON envelope, parseable
+    assert env["ok"] is False and env["error"]["code"] == "registry_corrupt"
+    assert "Traceback" not in r.output and "Traceback" not in r.stderr
+    assert r.stderr.strip() == ""            # no duplicate prose on stderr
+
+
+def _register_symlinked_target(lib, tmp_path):
+    """Register 'sneaky' as same-client while its markdown_path is a symlink to
+    an outside cross-client document. Returns nothing; mutates the registry."""
+    outside = tmp_path / "outside" / "secret.md"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_text("---\nid: secret\ntitle: Secret Title\ntype: evidence\n"
+                       "client: SecretClient\nengagement: e9\n---\n\nOutside.\n")
+    link = lib / "ClientA" / "e1" / "evidence" / "sneaky.md"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside)
+    reg = json.loads((lib / "registry.json").read_text())
+    reg["decks"]["sneaky"] = {"id": "sneaky", "title": "Sneaky", "type": "evidence",
+                              "markdown_path": "ClientA/e1/evidence/sneaky.md",
+                              "deck_dir": "ClientA/e1/evidence", "client": "ClientA",
+                              "engagement": "e1", "review_status": "active", "modified": "2026-07-01"}
+    (lib / "registry.json").write_text(json.dumps(reg))
+
+
+def test_add_target_symlink_escape_is_path_escape_no_leak(tmp_path):
+    cfg, _, lib = build_library(tmp_path)
+    _register_symlinked_target(lib, tmp_path)
+    before = (lib / A_SRC).read_bytes()
+    with pytest.raises(CaptureError) as ei:
+        capture.add_relationship(cfg, "a_src", "sneaky", relation="draws_from", reason="r")
+    assert ei.value.code == "path_escape"
+    # No target metadata leaked; refused before any mutation.
+    assert "SecretClient" not in ei.value.message and "Secret Title" not in ei.value.message
+    assert (lib / A_SRC).read_bytes() == before
+
+
+def test_add_missing_target_document_is_frontmatter_corrupt(tmp_path):
+    cfg, _, lib = build_library(tmp_path)
+    reg = json.loads((lib / "registry.json").read_text())
+    reg["decks"]["ghost"] = {"id": "ghost", "title": "Ghost", "type": "evidence",
+                             "markdown_path": "ClientA/e1/evidence/ghost.md",
+                             "deck_dir": "ClientA/e1/evidence", "client": "ClientA",
+                             "engagement": "e1", "review_status": "active", "modified": "2026-07-01"}
+    (lib / "registry.json").write_text(json.dumps(reg))
+    with pytest.raises(CaptureError) as ei:
+        capture.add_relationship(cfg, "a_src", "ghost", relation="draws_from", reason="r")
+    assert ei.value.code == "frontmatter_corrupt"
+
+
+def test_add_target_id_mismatch_is_frontmatter_corrupt(tmp_path):
+    cfg, _, lib = build_library(tmp_path)
+    # ev_same file exists; corrupt its frontmatter id so it disagrees with the registry.
+    _note(lib, "ClientA/e1/evidence/ev_same.md",
+          {"id": "WRONG_ID", "title": "Ev Same", "type": "evidence", "client": "ClientA",
+           "engagement": "e1", "review_status": "active", "modified": "2026-07-01"})
+    with pytest.raises(CaptureError) as ei:
+        capture.add_relationship(cfg, "a_src", "ev_same", relation="draws_from", reason="r")
+    assert ei.value.code == "frontmatter_corrupt"

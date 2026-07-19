@@ -16,7 +16,7 @@ evidence_labels_used: [direct-run, static-inspection]
 # Verifier — folio-relation-capture-operations / D.5 (claude-sonnet)
 
 Independent verification session on branch `agent/relation-capture-operations`
-(worktree at `/Users/Jonathan_Oh/Developer/folio.love`, HEAD `feb6190` with
+(worktree at `[REPO_ROOT]`, HEAD `feb6190` with
 uncommitted D.4 fix diff present in the working tree — `docs/specs/folio_relation_capture_operations_spec.md`,
 `folio/capture.py`, `folio/link_authoring.py`, `folio/managed_docs.py`,
 `tests/test_capture.py`, `tests/test_link_authoring.py`,
@@ -27,7 +27,7 @@ carried over uncritically — each check below was re-run directly.
 
 ## Commands run
 
-1. `cd /Users/Jonathan_Oh/Developer/folio.love && .venv/bin/python -m pytest tests/ -q`
+1. `.venv/bin/python -m pytest tests/ -q`
    → exit `0`. Output: `2618 passed, 5 skipped in 43.35s`.
 
 2. `.venv/bin/python -m pytest tests/test_capture.py tests/test_link_authoring.py tests/test_managed_docs.py tests/test_deliverable_docs.py tests/test_analysis_docs.py tests/test_graph_queries.py tests/test_graph_queries_unit.py tests/test_packaging.py -q`

@@ -99,6 +99,22 @@ def _atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
+def _dirs_to_create(library_root: Path, leaf: Path) -> list[Path]:
+    """Directories between ``leaf`` and ``library_root`` that do not yet exist.
+
+    Returned deepest-first so a rollback can rmdir children before parents. Never
+    includes ``library_root`` (or anything at/above it), so a pre-existing
+    directory is never a rollback candidate.
+    """
+    chain: list[Path] = []
+    root = library_root.resolve()
+    p = leaf
+    while p != root and root in p.parents and not p.exists():
+        chain.append(p)
+        p = p.parent
+    return chain
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -164,20 +180,45 @@ def _classify_init_target(source_client: str, source_engagement: str,
     )
 
 
-def _target_meta(library_root: Path, entry: dict) -> dict:
-    """Frontmatter-authoritative target metadata, registry entry as fallback."""
+def _target_meta(library_root: Path, entry: dict, target_id: str) -> dict:
+    """Frontmatter-authoritative target metadata (fails closed).
+
+    Raises ``path_escape`` on a containment violation and NEVER falls back to the
+    (possibly stale) registry row. A missing / unreadable / malformed target, or
+    one whose frontmatter id disagrees with the registry id, raises
+    ``frontmatter_corrupt``. Messages echo only the operator-supplied target id.
+    """
     markdown_path = entry.get("markdown_path")
-    if markdown_path:
-        target_md = library_root / markdown_path
-        try:
-            resolve_within_root(library_root, target_md)
-        except ValueError:
-            return dict(entry)
-        if target_md.exists():
-            fm = _parse_frontmatter_from_content(target_md.read_text(encoding="utf-8"))
-            if isinstance(fm, dict):
-                return fm
-    return dict(entry)
+    if not markdown_path:
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target '{target_id}' has no markdown path in the registry.",
+        )
+    target_md = library_root / markdown_path
+    try:
+        resolve_within_root(library_root, target_md)
+    except ValueError:
+        raise CaptureError(
+            "path_escape",
+            f"target '{target_id}' resolves outside the library root.",
+        )
+    if not target_md.exists():
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target document for '{target_id}' is missing on disk.",
+        )
+    fm = _parse_frontmatter_from_content(target_md.read_text(encoding="utf-8"))
+    if not isinstance(fm, dict):
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target '{target_id}' has unreadable or malformed frontmatter.",
+        )
+    if fm.get("id") != target_id:
+        raise CaptureError(
+            "frontmatter_corrupt",
+            f"target '{target_id}' frontmatter id does not match the registry id.",
+        )
+    return fm
 
 
 def create_managed_document(config: FolioConfig, *, spec: ManagedDocSpec,
@@ -196,10 +237,13 @@ def create_managed_document(config: FolioConfig, *, spec: ManagedDocSpec,
 
     try:
         with library_lock(library_root, spec.command):
+            # Rebuild in memory ONLY when the registry is missing or corrupt;
+            # it is NOT persisted until the single final transaction, so any
+            # pre-write failure leaves the original registry bytes untouched.
+            registry_missing = not registry_path.exists()
             registry_data = registry_mod.load_registry(registry_path)
-            if registry_data.get("_corrupt"):
+            if registry_missing or registry_data.get("_corrupt"):
                 registry_data = registry_mod.rebuild_registry(library_root)
-                registry_mod.save_registry(registry_path, registry_data)
 
             decks = registry_data.get("decks", {})
 
@@ -211,7 +255,7 @@ def create_managed_document(config: FolioConfig, *, spec: ManagedDocSpec,
                 )
             for tid in input_ids:
                 _classify_init_target(client, engagement,
-                                      _target_meta(library_root, decks[tid]), tid)
+                                      _target_meta(library_root, decks[tid], tid), tid)
 
             doc_id = spec.id_builder(client=client, engagement=engagement,
                                      subtype=subtype, title=title)
@@ -276,10 +320,31 @@ def create_managed_document(config: FolioConfig, *, spec: ManagedDocSpec,
             if deck_dir_rel == ".":
                 deck_dir_rel = ""
 
+            # Track exactly which parent directories this operation creates, so
+            # rollback removes only them (empty) and never a pre-existing dir.
+            created_dirs = _dirs_to_create(library_root, output_path.parent)
             output_path.parent.mkdir(parents=True, exist_ok=True)
+
+            def _rollback_fs():
+                """Remove the created document and only the dirs we created
+                (deepest-first, only if empty). Best-effort; reports failure."""
+                doc_ok = True
+                try:
+                    output_path.unlink(missing_ok=True)
+                except OSError:
+                    doc_ok = False
+                for d in created_dirs:  # deepest-first
+                    try:
+                        if d.exists() and not any(d.iterdir()):
+                            d.rmdir()
+                    except OSError:
+                        pass
+                return doc_ok
+
             try:
                 _atomic_write_text(output_path, content)
             except OSError as exc:
+                _rollback_fs()  # doc write may have left a partial/empty dir tree
                 raise CaptureError(
                     "write_failed",
                     f"failed to write document '{doc_id}'; no changes applied.",
@@ -294,11 +359,12 @@ def create_managed_document(config: FolioConfig, *, spec: ManagedDocSpec,
                 review_flags=list(spec.review_flags), extraction_confidence=None)
             registry_data["decks"][doc_id] = entry.to_dict()
             try:
+                # Single final transaction: the complete (rebuilt, if any) registry
+                # plus the new entry. save_registry is atomic (tmp+rename), so a
+                # failure leaves the original registry bytes exactly as they were.
                 registry_mod.save_registry(registry_path, registry_data)
             except OSError as exc:
-                try:
-                    output_path.unlink(missing_ok=True)
-                except OSError:
+                if not _rollback_fs():
                     raise CaptureError(
                         "write_failed",
                         f"registry write failed AND document rollback failed for "
@@ -309,7 +375,7 @@ def create_managed_document(config: FolioConfig, *, spec: ManagedDocSpec,
                 raise CaptureError(
                     "write_failed",
                     f"registry write failed for '{doc_id}'; the created document "
-                    f"was removed and the library is consistent.",
+                    f"and directories were removed and the library is consistent.",
                     extra={"recovery": "rolled_back"},
                 ) from exc
 

@@ -11,6 +11,16 @@ strict_p3_certified: false
 
 # D.6 final approval — folio-relation-capture-operations
 
+> **Corrective-pass addendum (supersedes the original unqualified verdict).**
+> A blocking review reproduced five defects (missing-registry taxonomy,
+> fail-open target containment, non-transactional corrupt-registry recovery,
+> incomplete directory rollback, and two real machine paths in the D.5
+> artifacts). The original "COMPLETE / all gates pass / redaction clean" claim
+> was **not** supportable at that point. All five are now fixed and
+> regression-guarded on the same branch — see
+> [`corrective_pass_pr97.md`](corrective_pass_pr97.md). The verdict below is
+> restated on the corrected code (full suite 2634 passed / 5 skipped).
+
 ## Decision
 
 **APPROVE for a draft PR** against `main`. The deliverable is functionally

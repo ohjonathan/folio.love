@@ -302,7 +302,7 @@ receipts:
   provider: anthropic
   template_id: 05-verification
   output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.5-claude-sonnet-verifier.md
-  output_artifact_sha256: 689c90ca721f5ffd6e3e4be8773e803116d3b05bbd241bd4c6dea257d074cdf0
+  output_artifact_sha256: fc66d3d8b15ef62218bca2266d99be468bbb0d3f0dbc3a4566907fde9544f6e9
   transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.5-claude-sonnet-verifier.raw.txt
   exit_code: 0
   strict_p3_candidate: false
@@ -325,7 +325,7 @@ receipts:
   provider: anthropic
   template_id: 05-verification
   output_artifact_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.5-codex-verifier.md
-  output_artifact_sha256: 858bc9235992139faa8d751ca8f7906e05aabbc61f24c11d81ad4f28c25238c1
+  output_artifact_sha256: 4b69ef3ee0a952dd4acab82fdd095fff51ed109c450dcb09b4f62d46966a2d04
   transcript_or_log_path: docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-D.5-codex-verifier.raw.txt
   exit_code: 0
   strict_p3_candidate: false
