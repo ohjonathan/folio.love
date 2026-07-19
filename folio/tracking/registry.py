@@ -17,6 +17,25 @@ logger = logging.getLogger(__name__)
 _SCHEMA_VERSION = 2
 
 
+def resolve_within_root(library_root: Path, candidate: Path) -> Path:
+    """Resolve ``candidate`` and assert it lies inside ``library_root``.
+
+    Symlink-safe containment: both paths are fully resolved (``realpath``)
+    before comparison, so a symlinked component that escapes the library root
+    is rejected. Returns the resolved candidate path on success.
+
+    Raises ``ValueError`` if the resolved candidate is not within the resolved
+    library root (used by callers to surface a ``path_escape`` domain error).
+    """
+    root = Path(library_root).resolve()
+    resolved = Path(candidate).resolve()
+    if resolved != root and root not in resolved.parents:
+        raise ValueError(
+            f"Path escapes the configured library root: {candidate}"
+        )
+    return resolved
+
+
 def _str_or_none(value: object) -> str | None:
     """Cast a value to ``str`` if non-None.
 
@@ -143,7 +162,8 @@ def rebuild_registry(library_root: Path) -> dict:
     entry for each note carrying either:
     - ``source`` + ``source_hash`` (evidence-style docs)
     - ``source_transcript`` + ``source_hash`` (interaction docs)
-    - ``type: context`` / ``type: analysis`` for source-less managed docs
+    - ``type: context`` / ``type: analysis`` / ``type: deliverable`` for
+      source-less managed docs
     """
     library_root = Path(library_root).resolve()
     data = _empty_registry()
@@ -153,8 +173,8 @@ def rebuild_registry(library_root: Path) -> dict:
         if fm is None:
             continue
 
-        # Source-less managed documents (context + analysis)
-        if fm.get("type") in {"context", "analysis"} and "source" not in fm and "source_transcript" not in fm:
+        # Source-less managed documents (context + analysis + deliverable)
+        if fm.get("type") in {"context", "analysis", "deliverable"} and "source" not in fm and "source_transcript" not in fm:
             deck_id = fm.get("id", md_file.stem)
             md_rel = str(md_file.relative_to(library_root)).replace("\\", "/")
             deck_dir_rel = str(md_file.parent.relative_to(library_root)).replace("\\", "/")

@@ -1,0 +1,468 @@
+manifest_version: "1.14.0"
+id: folio-relation-capture-operations
+slug: folio-relation-capture-operations
+summary: >-
+  Make Folio's canonical `depends_on` / `draws_from` dependency relations
+  practical in normal operator workflows. Adds direct operator authoring
+  commands `folio links add` / `folio links remove`, a managed
+  `folio deliverable init` command, hardening of `folio analysis init`
+  (locking, atomic rollback-safe writes, authorship receipts, `--json`),
+  truthful operator-authorship provenance receipts, and a new
+  `operator_authored` graph edge-origin class exposed through
+  `graph explain/path/affected` under a graph-JSON `schema_version`
+  1.0->1.1 documented extension. No automatic LLM inference of these
+  relations is added — they remain operator-authored. Product-owner
+  authorization proceeds (Issue #92 closed as superseded) while demand
+  uncertainty is retained as an accepted, documented risk.
+
+user_facing: true
+lifecycle_mode: framework lifecycle
+implementation_sequencing:
+  mode: spec-first
+
+pre_a:
+  entry: proposal
+  artifact_path: docs/validation/folio-relation-capture-operations/pre_a_proposal_review.md
+
+owners:
+  - Jonathan Oh (ohjonathan)
+
+authorship:
+  deliverable_author_families:
+    - claude-opus
+  structural_orchestrator_families:
+    - claude-opus
+
+scope:
+  allowed_paths:
+    - CHANGELOG.md
+    - README.md
+    - docs/specs/folio_relation_capture_operations_spec.md
+    - docs/architecture/Folio_Ontology_Architecture.md
+    - docs/trackers/folio-relation-capture-operations.md
+    - docs/validation/folio-relation-capture-operations/
+    - docs/validation/tier4_relation_capture_field_validation_report.md
+    - docs/validation/tier4_relation_capture_field_validation_session_log.md
+    - docs/validation/tier4_relation_capture_field_validation_chat_log.md
+    - docs/validation/tier4_relation_capture_field_validation_prompt.md
+    - folio/__init__.py
+    - folio/cli.py
+    - folio/capture.py
+    - folio/envelope.py
+    - folio/link_authoring.py
+    - folio/links.py
+    - folio/managed_docs.py
+    - folio/analysis_docs.py
+    - folio/deliverable_docs.py
+    - folio/graph_projection.py
+    - folio/graph_queries.py
+    - folio/tracking/registry.py
+    - frameworks/manifests/folio-relation-capture-operations.yaml
+    - tests/test_capture.py
+    - tests/test_envelope.py
+    - tests/test_link_authoring.py
+    - tests/test_links_cli.py
+    - tests/test_managed_docs.py
+    - tests/test_deliverable_docs.py
+    - tests/test_analysis_docs.py
+    - tests/test_graph_queries.py
+    - tests/test_graph_queries_unit.py
+    - tests/test_packaging.py
+    - tests/test_registry.py
+    - AGENTS.md
+    - Ontos_Context_Map.md
+  allowed_path_patterns:
+    - docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-*.md
+    - docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-*.yaml
+    - docs/validation/folio-relation-capture-operations/review-board/.prompts/folio-relation-capture-operations-*.md
+    - docs/validation/folio-relation-capture-operations/review-board/.raw/folio-relation-capture-operations-*
+    - docs/validation/folio-relation-capture-operations/review-board/.route-attestation/folio-relation-capture-operations-*
+  composition_targets:
+    - path: docs/reports/graphify_lessons_for_folio.md
+      rationale: >-
+        Read-through source for the approved relation-capture direction and
+        canonical-edge-class-visibility lessons. This slice cites it but does
+        not rewrite it.
+      shares_with_deliverable_id: folio-graphify-lessons
+    - path: docs/specs/v1.7.0_folio_document_graph_operations_spec.md
+      rationale: >-
+        Read-through frozen graph contract (three origin classes, schema 1.0).
+        This slice documents the operator_authored extension in its OWN spec and
+        does NOT rewrite the historical v1.7.0 spec to imply it shipped the
+        fourth class.
+      shares_with_deliverable_id: folio-document-graph-operations-v1-7-0
+  forbidden_paths:
+    - .env
+    - .folio.env
+    - .llm-dev/framework/
+    - dist/
+    - docs/logs/
+    - pyproject.toml
+    - tests/validation/.env
+  forbidden_symbols:
+    - "API_KEY="
+    - "OPENAI_API_KEY="
+    - "ANTHROPIC_API_KEY="
+    - "GEMINI_API_KEY="
+  forbidden_symbol_exemptions:
+    - path: frameworks/manifests/folio-relation-capture-operations.yaml
+      reason: >-
+        The manifest declares key-like forbidden symbols for the scope scanner;
+        it contains no credential values or runtime secret material.
+      symbols:
+        - "API_KEY="
+        - "OPENAI_API_KEY="
+        - "ANTHROPIC_API_KEY="
+        - "GEMINI_API_KEY="
+  cardinality_assertions:
+    - name: Relation-capture link commands pass their unit and CLI scenarios
+      command: "./.venv/bin/python -m pytest tests/test_capture.py tests/test_links_cli.py -q"
+      expect: exit-0
+    - name: Managed-doc creation (analysis + deliverable) scenarios pass
+      command: "./.venv/bin/python -m pytest tests/test_managed_docs.py tests/test_deliverable_docs.py tests/test_analysis_docs.py -q"
+      expect: exit-0
+    - name: Graph operator_authored classification and frozen scenarios pass
+      command: "./.venv/bin/python -m pytest tests/test_graph_queries.py tests/test_graph_queries_unit.py -q"
+      expect: exit-0
+    - name: Field-validation quartet is present
+      command: "test -f docs/validation/tier4_relation_capture_field_validation_report.md && test -f docs/validation/tier4_relation_capture_field_validation_session_log.md && test -f docs/validation/tier4_relation_capture_field_validation_chat_log.md && test -f docs/validation/tier4_relation_capture_field_validation_prompt.md"
+      expect: exit-0
+
+artifacts:
+  spec: docs/validation/folio-relation-capture-operations/phase_a_spec.md
+  family_verdict: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-<phase>-<family>-<role>.md
+  canonical_verdict: docs/validation/folio-relation-capture-operations/folio-relation-capture-operations_<phase>_canonical_verdict.md
+  product_verdict: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-<phase>-<family>-product.md
+  fix_summary: docs/validation/folio-relation-capture-operations/d4_fix_summary.md
+  verification: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.5-<family>-verifier.md
+  final_approval: docs/validation/folio-relation-capture-operations/d6_final_approval.md
+  retro: docs/validation/folio-relation-capture-operations/phase_e_retro.md
+  proposal_verdict: docs/validation/folio-relation-capture-operations/pre_a_proposal_review.md
+
+model_assignments:
+  - phase: "-A.proposal"
+    assignments:
+      claude-sonnet: proposal-reviewer
+  - phase: A
+    assignments:
+      claude-opus: spec-author
+  - phase: B.1
+    assignments:
+      claude-sonnet: peer
+      codex: alignment
+      gemini: adversarial
+      claude-sonnet-ux: product
+  - phase: B.2
+    assignments:
+      claude-sonnet: peer
+      codex: alignment
+      gemini: adversarial
+      claude-sonnet-ux: product
+  - phase: B.3
+    assignments:
+      claude-opus: meta-consolidator
+  - phase: C
+    assignments:
+      claude-opus: implementation-author
+  - phase: D.1
+    assignments:
+      claude-opus: peer
+  - phase: D.2
+    assignments:
+      claude-sonnet: peer
+      codex: alignment
+      gemini: adversarial
+      claude-sonnet-ux: product
+  - phase: D.3
+    assignments:
+      claude-opus: meta-consolidator
+  - phase: D.4
+    assignments:
+      claude-opus: fix-author
+  - phase: D.5
+    assignments:
+      claude-sonnet: verifier
+      codex: verifier
+      gemini: verifier
+  - phase: D.6
+    assignments:
+      claude-opus: final-approval
+  - phase: E
+    assignments:
+      claude-opus: retro
+
+cli_capability_matrix:
+  claude-opus:
+    shell: true
+    git: true
+    test_runner: true
+    doc_index: true
+    writes_files_non_interactively: true
+  claude-sonnet:
+    shell: true
+    git: true
+    test_runner: true
+    doc_index: true
+    writes_files_non_interactively: true
+  claude-sonnet-ux:
+    shell: true
+    git: true
+    test_runner: true
+    doc_index: true
+    writes_files_non_interactively: true
+  codex:
+    shell: true
+    git: true
+    test_runner: true
+    doc_index: true
+  gemini:
+    shell: true
+    git: true
+    test_runner: true
+    doc_index: true
+    fallback_models:
+      - gemini-3.1-pro-preview
+      - gemini-2.5-pro
+
+smoke_checks:
+  - phase: C
+    checks:
+      - name: Focused relation-capture behavior passes
+        command: "./.venv/bin/python -m pytest tests/test_capture.py tests/test_envelope.py tests/test_link_authoring.py tests/test_links_cli.py tests/test_managed_docs.py tests/test_deliverable_docs.py tests/test_analysis_docs.py tests/test_graph_queries.py tests/test_graph_queries_unit.py tests/test_packaging.py -q"
+        expect: exit-0
+      - name: Full credential-free test suite passes
+        command: "./.venv/bin/python -m pytest tests/ -q"
+        expect: exit-0
+  - phase: D.6
+    checks:
+      - name: Provider-limited lifecycle remains explicitly incomplete without strict-P3 (cross-provider) evidence
+        command: "scripts/llm-dev verify-lifecycle frameworks/manifests/folio-relation-capture-operations.yaml --mode provider-limited-fallback"
+        expect: exit-nonzero
+      - name: Manifest conformance passes
+        command: "scripts/llm-dev verify frameworks/manifests/folio-relation-capture-operations.yaml"
+        expect: exit-0
+
+regression_guards:
+  - name: Existing graph health surface (status/doctor) remains green
+    command: "./.venv/bin/python -m pytest tests/test_graph.py tests/test_graph_cli.py -q"
+    owns_deliverable_id: folio-graph-health
+  - name: Links, registry, and frontmatter behavior remain green
+    command: "./.venv/bin/python -m pytest tests/test_frontmatter.py tests/test_registry.py tests/test_links_cli.py -q"
+    owns_deliverable_id: folio-links-registry
+  - name: Frozen Tier-4 graph traversal scenarios remain green
+    command: "./.venv/bin/python -m pytest tests/test_graph_queries.py -q"
+    owns_deliverable_id: folio-document-graph-operations-v1-7-0
+
+lifecycle_receipt_inventory_path: docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-lifecycle-receipts.yaml
+strict_p3_required_phases:
+  - B.1
+  - D.2
+  - D.5
+require_lifecycle_dispatch_bundles: false
+
+gate_prerequisites:
+  - id: G-test-focused
+    category: test
+    description: Focused relation-capture, managed-doc, and graph tests pass.
+    verification:
+      command: "./.venv/bin/python -m pytest tests/test_capture.py tests/test_envelope.py tests/test_link_authoring.py tests/test_links_cli.py tests/test_managed_docs.py tests/test_deliverable_docs.py tests/test_analysis_docs.py tests/test_graph_queries.py tests/test_graph_queries_unit.py tests/test_packaging.py -q"
+      expect: exit-0
+  - id: G-test-full
+    category: test
+    description: Full credential-free test suite passes.
+    verification:
+      command: "./.venv/bin/python -m pytest tests/ -q"
+      expect: exit-0
+  - id: G-scope-paths
+    category: scope
+    description: Changed paths stay within the manifest scope.
+    verification:
+      command: "bash .llm-dev/framework/scripts/verify-changed-path-scope.sh --manifest frameworks/manifests/folio-relation-capture-operations.yaml --base origin/main"
+      expect: exit-0
+  - id: G-scope-secrets
+    category: scope
+    description: Temporary credential files are absent from the repository at gate time.
+    verification:
+      command: "test ! -e .folio.env && test ! -e tests/validation/.env"
+      expect: exit-0
+  - id: G-scope-no-graph-artifact
+    category: scope
+    description: No persisted graph/cache/index/sidecar artifact exists at gate time.
+    verification:
+      command: "test ! -e graph.json && test ! -e graph-cache.json && test ! -e .folio-graph && test ! -e docs/graph.graphml"
+      expect: exit-0
+  - id: G-scope-artifacts
+    category: verdict-presence
+    description: Lifecycle review board and mandatory field-validation quartet are present.
+    verification:
+      command: "test -d docs/validation/folio-relation-capture-operations/review-board && test -f docs/validation/tier4_relation_capture_field_validation_report.md && test -f docs/validation/tier4_relation_capture_field_validation_session_log.md && test -f docs/validation/tier4_relation_capture_field_validation_chat_log.md && test -f docs/validation/tier4_relation_capture_field_validation_prompt.md"
+      expect: exit-0
+  - id: G-verdict-b3
+    category: verdict-presence
+    description: Canonical B.3 design verdict exists.
+    verification:
+      command: "test -f docs/validation/folio-relation-capture-operations/folio-relation-capture-operations_B.3_canonical_verdict.md"
+      expect: exit-0
+  - id: G-verdict-d3
+    category: verdict-presence
+    description: Canonical D.3 implementation verdict exists.
+    verification:
+      command: "test -f docs/validation/folio-relation-capture-operations/folio-relation-capture-operations_D.3_canonical_verdict.md"
+      expect: exit-0
+  - id: G-verdict-product
+    category: verdict-presence
+    description: Product verdicts exist for both design rounds and implementation review.
+    verification:
+      command: "ls docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-{B.1,B.2,D.2}-claude-sonnet-ux-product.md 2>/dev/null | wc -l"
+      expect: eq:3
+  - id: G-verdict-d5
+    category: verdict-presence
+    description: Three independent D.5 verifier artifacts exist.
+    verification:
+      command: "ls docs/validation/folio-relation-capture-operations/review-board/folio-relation-capture-operations-D.5-*-verifier.md 2>/dev/null | wc -l"
+      expect: eq:3
+  - id: G-blocker-b3
+    category: blocker-closure
+    description: Canonical B.3 Preserved blockers section has no blocker rows.
+    verification:
+      command: "awk '/^## Preserved blockers/{f=1;next} /^## /{f=0} f' docs/validation/folio-relation-capture-operations/folio-relation-capture-operations_B.3_canonical_verdict.md 2>/dev/null | grep -E '^- \\*\\*ID:\\*\\*'"
+      expect: exit-nonzero
+  - id: G-blocker-d3
+    category: blocker-closure
+    description: Canonical D.3 Preserved blockers section has no blocker rows.
+    verification:
+      command: "awk '/^## Preserved blockers/{f=1;next} /^## /{f=0} f' docs/validation/folio-relation-capture-operations/folio-relation-capture-operations_D.3_canonical_verdict.md 2>/dev/null | grep -E '^- \\*\\*ID:\\*\\*'"
+      expect: exit-nonzero
+  - id: G-branch-ahead
+    category: branch
+    description: Deliverable branch is ahead of origin/main before review and publication.
+    verification:
+      command: "git rev-list --count origin/main..HEAD"
+      expect: gte:1
+  - id: G-cardinality-command-surface
+    category: cardinality
+    description: The four operator command entry points are registered exactly once each.
+    verification:
+      command: "./.venv/bin/python -c \"from folio.cli import cli; l=cli.commands['links'].commands; assert 'add' in l and 'remove' in l, 'links add/remove missing'; assert 'init' in cli.commands['deliverable'].commands, 'deliverable init missing'; assert 'init' in cli.commands['analysis'].commands, 'analysis init missing'\""
+      expect: exit-0
+
+tracker:
+  path: docs/trackers/folio-relation-capture-operations.md
+  columns:
+    - phase
+    - owner
+    - status
+    - artifact
+    - evidence
+    - timestamp
+
+branch_map:
+  default: agent/relation-capture-operations
+
+references:
+  - path: https://github.com/ohjonathan/folio.love/issues/92
+    version: "2026-07-18"
+    relevance: Relation-authoring adoption gap (closed as superseded); demand remains an accepted open risk.
+  - path: docs/validation/tier4_relation_capture_workflow_trace_report.md
+    version: "2026-07-18"
+    relevance: Prior trace concluding "AUTHORING PATH EXISTS BUT IS NOT ADOPTED" — the gap this slice closes.
+  - path: docs/reports/graphify_lessons_for_folio.md
+    version: "2026-07-18"
+    relevance: Canonical-edge-class visibility and operator command-contract lessons.
+  - path: docs/specs/v1.7.0_folio_document_graph_operations_spec.md
+    version: "2026-07-19"
+    relevance: Frozen three-origin graph contract (schema 1.0) that this slice extends to schema 1.1.
+  - path: docs/architecture/Folio_Ontology_Architecture.md
+    version: "2026-07-18"
+    relevance: Canonical relation directions and authority/curation model consumed by these commands.
+
+sibling_deliverable_ids: []
+review_rounds: []
+self_review_caveats:
+  - family: claude-opus
+    phases: [D.3]
+    rationale: >-
+      Under the provider-limited fallback contract, the orchestrator family
+      (claude-opus) authors the implementation in Phase C and also performs the
+      D.3 meta-consolidation of the independent Claude-family D.2 seat verdicts.
+      This author/consolidator overlap is disclosed here and is warning-only: it
+      does not certify strict P3, and the draft PR remains subject to maintainer
+      review. The D.2 seat reviews and D.5 verifications ran in isolated
+      Claude-family sessions distinct from the authoring session.
+consolidation_mode: external
+reviewer_family_substitutes: []
+
+fallback_evidence_mode: provider_limited_fallback
+harness_blocked_families:
+  - family: codex
+    provider: openai
+    affected_phases: [B.1, B.2, D.2, D.5]
+    affected_role: alignment
+    blockage_category: provider_policy
+    blockage_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blockage_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+    first_observed: "2026-07-19T00:00:00-07:00"
+    retry_policy: >-
+      No retry. The adopter route profile (.llm-dev/routes.yaml) sets
+      workspace_access read-only and forbids cross-provider/cross-trust
+      transmission; transmitting this private repository's content to an
+      external provider CLI was not authorized.
+    fallback_route: Isolated Claude-family peer/alignment review, warning-only, followed by maintainer PR review.
+    re_adjudication_owner: Jonathan Oh
+  - family: gemini
+    provider: google
+    affected_phases: [B.1, B.2, D.2, D.5]
+    affected_role: adversarial
+    blockage_category: provider_policy
+    blockage_evidence_path: docs/validation/folio-relation-capture-operations/external_provider_blockage.md
+    blockage_evidence_sha256: dfe7cf09420aa98410c694371e4a19db81a86807ec037eb07fcb69c958173e34
+    first_observed: "2026-07-19T00:00:00-07:00"
+    retry_policy: >-
+      No retry. Same cross-provider transmission forbiddance in
+      .llm-dev/routes.yaml applied to all third-party model clients.
+    fallback_route: Isolated Claude-family adversarial and verifier sessions, warning-only, followed by maintainer PR review.
+    re_adjudication_owner: Jonathan Oh
+
+provider_limited_review_exception:
+  scope: >-
+    B.1, B.2, D.2, and D.5 external-provider diversity for the
+    relation-capture-operations lifecycle. External providers (Codex/OpenAI,
+    Gemini/Google) are harness-blocked by the read-only, cross-provider-
+    forbidding route profile (.llm-dev/routes.yaml), and glm is absent. The
+    review and verification lenses were therefore performed by independent,
+    isolated Claude-family sessions — the same model family as the deliverable
+    author (claude-opus). This is genuine independent review (separate sessions,
+    adversarial prompts) but NOT cross-provider strict-P3 diversity. The draft
+    PR remains subject to Jonathan Oh's human maintainer review, which is the
+    gate.
+  strict_p3_roles_unsatisfied:
+    - peer
+    - alignment
+    - adversarial
+    - product
+    - verifier
+  fallback_roles_used:
+    - proposal-reviewer
+    - spec-author
+    - peer
+    - alignment
+    - adversarial
+    - product
+    - implementation-author
+    - fix-author
+    - verifier
+    - meta-consolidator
+    - final-approval
+  evidence_type: framework_fallback_evidence
+  strict_p3_certified: false
+  authorization_ref: >-
+    Controlling orchestration prompt (2026-07-19) authorizing the documented
+    provider-limited fallback contract when a provider or harness is
+    unavailable, with the explicit instruction to report the limitation
+    honestly and never forge receipts or claim strict P3.
+  caveat_text: >-
+    Strict P3 is not certified for this deliverable. Provider-limited fallback
+    evidence is warning-only, cannot be marketed as strict lifecycle closure,
+    and does not replace maintainer review of the draft PR.
+
+re_adjudication_queue: []

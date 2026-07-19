@@ -251,7 +251,7 @@ def test_envelope_key_order_is_stable(tmp_path):
         "schema_version", "command", "ok", "scope", "trust_override_active",
         "aggregation_override_active", "exclusions", "bounds", "diagnostics", "result", "error",
     ]
-    assert env["schema_version"] == "1.0"
+    assert env["schema_version"] == "1.1"
 
 
 def test_seed_not_found_structured_error(tmp_path):
@@ -341,3 +341,101 @@ def test_empty_topology_is_valid(tmp_path):
     aff = _run(cfg, "affected", "clientx_eng1_evidence_20260101_solo", "--json")
     assert aff.exit_code == 0
     assert _result(aff)["affected"] == []
+
+
+# --------------------------------------------------------------------------- #
+# operator_authored origin extension (schema 1.1)
+# --------------------------------------------------------------------------- #
+
+def _authored_mini_lib(tmp_path):
+    """A mini library with an analysis source and an evidence target, no edge yet."""
+    lib = tmp_path / "library"
+    lib.mkdir(parents=True)
+    cfg = tmp_path / "folio.yaml"
+    cfg.write_text(yaml.dump({"library_root": str(lib)}))
+
+    def note(rel, fm):
+        p = lib / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("---\n" + yaml.dump(fm, sort_keys=False) + "---\n\nBody.\n")
+
+    note("C/e/analysis/synthesis/src.md",
+         {"id": "src", "title": "Src", "type": "analysis", "subtype": "synthesis",
+          "client": "C", "engagement": "e", "review_status": "active", "modified": "2026-07-01"})
+    note("C/e/evidence/tgt.md",
+         {"id": "tgt", "title": "Tgt", "type": "evidence", "client": "C", "engagement": "e",
+          "review_status": "active", "modified": "2026-07-01"})
+    decks = {
+        "src": {"id": "src", "title": "Src", "markdown_path": "C/e/analysis/synthesis/src.md",
+                "deck_dir": "C/e/analysis/synthesis", "type": "analysis", "subtype": "synthesis",
+                "client": "C", "engagement": "e", "review_status": "active", "modified": "2026-07-01"},
+        "tgt": {"id": "tgt", "title": "Tgt", "markdown_path": "C/e/evidence/tgt.md",
+                "deck_dir": "C/e/evidence", "type": "evidence", "client": "C", "engagement": "e",
+                "review_status": "active", "modified": "2026-07-01"},
+    }
+    (lib / "registry.json").write_text(json.dumps({"_schema_version": 2, "updated_at": "x", "decks": decks}))
+    return cfg, lib
+
+
+def _cli(cfg, *args):
+    return CliRunner().invoke(cli, ["--config", str(cfg), *args])
+
+
+def _lib_hash(lib: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(lib.rglob("*")):
+        if p.is_file():
+            h.update(p.relative_to(lib).as_posix().encode())
+            h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def test_explain_exposes_operator_authored_edge(tmp_path):
+    cfg, lib = _authored_mini_lib(tmp_path)
+    assert _cli(cfg, "links", "add", "src", "tgt", "--relation", "draws_from",
+                "--reason", "uses evidence").exit_code == 0
+    env = _envelope(_cli(cfg, "graph", "explain", "src", "--scope", "C/e", "--json"))
+    assert env["schema_version"] == "1.1"
+    out = env["result"]["outgoing"]
+    edge = next(e for e in out if e["relation"] == "draws_from" and e["other_id"] == "tgt")
+    assert edge["origin_class"] == "operator_authored"
+    assert set(edge["authorship"]) == {"relationship_id", "relation", "target_id", "authoring_source"}
+    assert "authored" in edge["badges"]
+    assert edge["traversal_eligible"] is True
+
+
+def test_operator_authored_edge_traversed_and_removal_changes_results(tmp_path):
+    cfg, lib = _authored_mini_lib(tmp_path)
+    _cli(cfg, "links", "add", "src", "tgt", "--relation", "draws_from", "--reason", "r")
+
+    path_env = _envelope(_cli(cfg, "graph", "path", "src", "tgt", "--scope", "C/e", "--json"))
+    assert path_env["result"]["path_found"] is True
+    aff = _envelope(_cli(cfg, "graph", "affected", "tgt", "--scope", "C/e", "--json"))
+    assert any(a["node"]["id"] == "src" for a in aff["result"]["affected"])
+
+    # Remove the edge -> graph results change.
+    assert _cli(cfg, "links", "remove", "src", "tgt", "--relation", "draws_from",
+                "--reason", "rm").exit_code == 0
+    path_after = _envelope(_cli(cfg, "graph", "path", "src", "tgt", "--scope", "C/e", "--json"))
+    assert path_after["result"]["path_found"] is False
+    aff_after = _envelope(_cli(cfg, "graph", "affected", "tgt", "--scope", "C/e", "--json"))
+    assert not any(a["node"]["id"] == "src" for a in aff_after["result"]["affected"])
+
+
+def test_graph_commands_readonly_with_operator_authored_edge(tmp_path):
+    cfg, lib = _authored_mini_lib(tmp_path)
+    _cli(cfg, "links", "add", "src", "tgt", "--relation", "draws_from", "--reason", "r")
+    before = _lib_hash(lib)
+    _cli(cfg, "graph", "explain", "src", "--scope", "C/e", "--json")
+    _cli(cfg, "graph", "path", "src", "tgt", "--scope", "C/e", "--json")
+    _cli(cfg, "graph", "affected", "tgt", "--scope", "C/e", "--json")
+    assert _lib_hash(lib) == before
+
+
+def test_frozen_gold_corpus_has_no_authorship_receipts(tmp_path):
+    """Guards the 'classification unchanged' claim: the frozen corpus carries no
+    operator-authorship receipts, so every GT scenario is byte-identical."""
+    cfg = build_gold_corpus(tmp_path)
+    lib = Path(yaml.safe_load(cfg.read_text())["library_root"])
+    for md in lib.rglob("*.md"):
+        assert "authored_relationships" not in md.read_text(encoding="utf-8")

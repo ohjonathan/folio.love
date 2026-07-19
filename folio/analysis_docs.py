@@ -8,7 +8,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from . import link_authoring as la
 from .config import FolioConfig
+from .managed_docs import ManagedDocSpec
 from .naming import derive_engagement_short, sanitize_token
 from .tracking import registry
 from .tracking.registry import RegistryEntry
@@ -101,114 +103,36 @@ def create_analysis_document(
     depends_on: Optional[list[str]] = None,
     target: Optional[Path] = None,
 ) -> tuple[str, Path]:
+    """Create a managed analysis document (legacy tuple-returning API).
+
+    Delegates to the shared managed-document core. Preserves the legacy
+    exception contract: unknown input ids raise ``ValueError`` (message
+    ``"Unknown input document(s): ..."``); an existing document/registry id
+    raises ``FileExistsError``; other domain failures raise ``ValueError``.
+    """
+    from .envelope import CaptureError
+    from .managed_docs import create_managed_document
+
     if subtype not in ANALYSIS_SUBTYPES:
         raise ValueError(f"Invalid analysis subtype '{subtype}'")
 
-    library_root = config.library_root.resolve()
-    registry_path = library_root / "registry.json"
-    registry_data = registry.load_registry(registry_path)
-    if registry_data.get("_corrupt"):
-        registry_data = registry.rebuild_registry(library_root)
-        registry.save_registry(registry_path, registry_data)
-
-    draws_from = sorted(dict.fromkeys(draws_from or []))
-    depends_on = sorted(dict.fromkeys(depends_on or []))
-    input_ids = sorted(dict.fromkeys([*draws_from, *depends_on]))
-    input_entries = resolve_input_entries(registry_data, input_ids) if input_ids else []
-
-    analysis_id = build_analysis_id(
-        client=client,
-        engagement=engagement,
-        subtype=subtype,
-        title=title,
-    )
-    output_path = resolve_analysis_path(
-        library_root=library_root,
-        client=client,
-        engagement=engagement,
-        subtype=subtype,
-        analysis_id=analysis_id,
-        target=target,
-    )
-
     try:
-        output_path.relative_to(library_root)
-    except ValueError as exc:
-        raise ValueError(f"Resolved analysis path escapes library root: {output_path}") from exc
-
-    if output_path.exists():
-        raise FileExistsError(f"Analysis document already exists: {output_path}")
-
-    today = datetime.now().strftime("%Y-%m-%d")
-    frontmatter: dict[str, object] = {
-        "id": analysis_id,
-        "title": title,
-        "type": "analysis",
-        "subtype": subtype,
-        "status": "active",
-        "authority": "analyzed",
-        "curation_level": "L1",
-        "review_status": "flagged",
-        "review_flags": ["synthesis_requires_review"],
-        "extraction_confidence": None,
-        "client": client,
-        "engagement": engagement,
-        "tags": [subtype.replace("_", "-"), "analysis"],
-        "created": today,
-        "modified": today,
-    }
-    if draws_from:
-        frontmatter["draws_from"] = draws_from
-    if depends_on:
-        frontmatter["depends_on"] = depends_on
-    if input_entries:
-        frontmatter["_llm_metadata"] = {
-            "graph": {
-                "input_fingerprint": compute_graph_input_fingerprint(input_entries),
-            }
-        }
-
-    body = _render_body(title)
-    content = _render_frontmatter(frontmatter) + "\n\n" + body + "\n"
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(content, encoding="utf-8")
-
-    md_rel = str(output_path.relative_to(library_root)).replace("\\", "/")
-    deck_dir_rel = str(output_path.parent.relative_to(library_root)).replace("\\", "/")
-    if deck_dir_rel == ".":
-        deck_dir_rel = ""
-
-    entry = RegistryEntry(
-        id=analysis_id,
-        title=title,
-        markdown_path=md_rel,
-        deck_dir=deck_dir_rel,
-        type="analysis",
-        subtype=subtype,
-        modified=today,
-        client=client,
-        engagement=engagement,
-        authority="analyzed",
-        curation_level="L1",
-        staleness_status="current",
-        review_status="flagged",
-        review_flags=["synthesis_requires_review"],
-        extraction_confidence=None,
-    )
-    registry.upsert_entry(registry_path, entry)
-    return analysis_id, output_path
-
-
-def _render_frontmatter(frontmatter: dict) -> str:
-    import yaml
-
-    yaml_str = yaml.dump(
-        frontmatter,
-        default_flow_style=False,
-        sort_keys=False,
-        allow_unicode=True,
-    )
-    return f"---\n{yaml_str}---"
+        result = create_managed_document(
+            config,
+            spec=ANALYSIS_SPEC,
+            subtype=subtype,
+            title=title,
+            client=client,
+            engagement=engagement,
+            draws_from=draws_from,
+            depends_on=depends_on,
+            target=target,
+        )
+    except CaptureError as err:
+        if err.code == "document_exists":
+            raise FileExistsError(err.message) from err
+        raise ValueError(err.message) from err
+    return result.doc_id, result.output_path
 
 
 def _render_body(title: str) -> str:
@@ -219,3 +143,24 @@ def _render_body(title: str) -> str:
         else:
             parts.extend([f"## {section}", "", "TBD.", ""])
     return "\n".join(parts).rstrip()
+
+
+def _analysis_path_resolver(*, library_root, client, engagement, subtype,
+                            doc_id, target=None):
+    return resolve_analysis_path(
+        library_root=library_root, client=client, engagement=engagement,
+        subtype=subtype, analysis_id=doc_id, target=target,
+    )
+
+
+ANALYSIS_SPEC = ManagedDocSpec(
+    doc_type="analysis",
+    command="analysis.init",
+    default_authority="analyzed",
+    review_flags=("synthesis_requires_review",),
+    authoring_source=la.AUTHORING_SOURCE_ANALYSIS_INIT,
+    id_builder=build_analysis_id,
+    path_resolver=_analysis_path_resolver,
+    body_renderer=lambda title, subtype: _render_body(title),
+    tags_builder=lambda subtype: [subtype.replace("_", "-"), "analysis"],
+)

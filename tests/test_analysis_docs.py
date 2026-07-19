@@ -242,3 +242,57 @@ def test_rebuild_registry_discovers_analysis_documents(tmp_path):
     assert row["subtype"] == "synthesis"
     assert "source_relative_path" not in row
     assert "source_hash" not in row
+
+
+# --------------------------------------------------------------------------- #
+# Hardening additions: authorship receipts, --json, collision refusal
+# --------------------------------------------------------------------------- #
+
+def test_analysis_init_writes_authorship_receipts(tmp_path):
+    config = _minimal_config(tmp_path)
+    ctx_id = "acme_ddq126_context_engagement"
+    _write_registry(tmp_path, {
+        ctx_id: _entry(ctx_id, "acme/ddq126/_context.md", note_type="context",
+                       title="Context", modified="2026-04-01"),
+    })
+    _write_note(tmp_path / "acme" / "ddq126" / "_context.md",
+                {"id": ctx_id, "title": "Context", "type": "context", "client": "Acme",
+                 "engagement": "DD Q1 2026", "created": "2026-04-01", "modified": "2026-04-01"})
+    analysis_id, output_path = create_analysis_document(
+        config, subtype="hypothesis", title="H", client="Acme", engagement="DD Q1 2026",
+        depends_on=[ctx_id])
+    fm = _read_fm(output_path)
+    receipts = fm["_llm_metadata"]["links"]["authored_relationships"]
+    assert len(receipts) == 1
+    assert receipts[0]["authoring_source"] == "folio analysis init"
+    assert receipts[0]["relation"] == "depends_on" and receipts[0]["target_id"] == ctx_id
+    assert receipts[0]["relationship_id"].startswith("sha256:")
+
+
+def test_analysis_init_json_output(tmp_path):
+    library = tmp_path / "library"
+    library.mkdir()
+    config_path = tmp_path / "folio.yaml"
+    config_path.write_text(yaml.dump({"library_root": str(library)}, default_flow_style=False))
+    result = CliRunner().invoke(cli, [
+        "--config", str(config_path), "analysis", "init", "synthesis",
+        "--title", "Growth", "--client", "Acme", "--engagement", "DD Q1 2026", "--json"])
+    assert result.exit_code == 0
+    env = json.loads(result.output)
+    assert env["schema_version"] == "1.0" and env["command"] == "analysis.init"
+    assert env["ok"] is True and env["result"]["type"] == "analysis"
+    assert env["result"]["review_status"] == "flagged"
+    assert not env["result"]["output_path"].startswith("/")
+
+
+def test_analysis_init_refuses_registry_id_collision(tmp_path):
+    config = _minimal_config(tmp_path)
+    _write_registry(tmp_path, {})
+    with patch("folio.analysis_docs.datetime") as mock_dt:
+        mock_dt.now.return_value = datetime(2026, 4, 15)
+        mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
+        create_analysis_document(config, subtype="synthesis", title="Dup",
+                                 client="Acme", engagement="DD Q1 2026")
+        with pytest.raises(FileExistsError):
+            create_analysis_document(config, subtype="synthesis", title="Dup",
+                                     client="Acme", engagement="DD Q1 2026")

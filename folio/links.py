@@ -417,6 +417,24 @@ def _upsert_confirmation_record(
     confirmed.sort(key=lambda item: str(item.get("proposal_id", "")))
 
 
+def _coerce_relationship_values(existing: object) -> list[str]:
+    """Coerce a canonical field value to a list of non-empty string targets.
+
+    A scalar string becomes a single-item list (never character-split); a list
+    is filtered to non-empty strings; anything else becomes empty.
+    """
+    if isinstance(existing, str):
+        return [existing] if existing else []
+    if isinstance(existing, list):
+        return [item for item in existing if isinstance(item, str) and item]
+    return []
+
+
+def _normalize_relationship_list(values: list[str]) -> list[str]:
+    """Deterministic canonical-list normalization: dedupe + case-insensitive sort."""
+    return sorted(dict.fromkeys(values), key=str.lower)
+
+
 def _add_canonical_relationship(fm: dict, relation: str, target_id: str) -> None:
     if is_singular_relationship(relation):
         existing = fm.get(relation)
@@ -427,16 +445,36 @@ def _add_canonical_relationship(fm: dict, relation: str, target_id: str) -> None
         fm[relation] = target_id
         return
 
-    existing_list = fm.get(relation, [])
-    if isinstance(existing_list, str):
-        existing_values = [existing_list] if existing_list else []
-    elif isinstance(existing_list, list):
-        existing_values = [item for item in existing_list if isinstance(item, str) and item]
-    else:
-        existing_values = []
+    existing_values = _coerce_relationship_values(fm.get(relation, []))
     if target_id not in existing_values:
         existing_values.append(target_id)
-    fm[relation] = sorted(dict.fromkeys(existing_values), key=str.lower)
+    fm[relation] = _normalize_relationship_list(existing_values)
+
+
+def _remove_canonical_relationship(fm: dict, relation: str, target_id: str) -> bool:
+    """Remove ``target_id`` from a canonical relation field.
+
+    Handles singular (scalar) and list-valued fields. When a list empties, the
+    field key is pruned entirely. Returns True if a change was made.
+    """
+    if relation not in fm:
+        return False
+    if is_singular_relationship(relation):
+        existing = fm.get(relation)
+        if isinstance(existing, str) and existing == target_id:
+            del fm[relation]
+            return True
+        return False
+
+    existing_values = _coerce_relationship_values(fm.get(relation))
+    if target_id not in existing_values:
+        return False
+    remaining = [v for v in existing_values if v != target_id]
+    if remaining:
+        fm[relation] = _normalize_relationship_list(remaining)
+    else:
+        del fm[relation]
+    return True
 
 
 def _write_markdown(path: Path, content: str, fm: dict) -> None:
