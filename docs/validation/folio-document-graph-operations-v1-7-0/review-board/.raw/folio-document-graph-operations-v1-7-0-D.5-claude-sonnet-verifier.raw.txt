@@ -1,0 +1,12 @@
+Isolated Claude-family (claude-opus) session, D.5 verifier, provider-limited fallback.
+Raw session preserved in the orchestration transcript; exported summary here per
+AGENTS.md platform exception.
+
+- Consumed the D.3 canonical verdict and D.4 fix summary; independently re-ran
+  the four D.2 blocker regressions against the corrected tree.
+- Confirmed fixes: test_digest_endpoint_is_exempt_from_transit_filter (DP-1),
+  test_stale_registry_cross_client_is_redacted_by_frontmatter (DA-1),
+  test_affected_aggregation_excluded_not_double_counted (DX-1),
+  test_corrupt_registry_row_is_structured_error_not_crash (DX-2).
+- Full suite: 2481 passed, 5 skipped. Scope/secret/artifact hygiene clean.
+- Concluded: Approve (code readiness, draft PR only). Strict P3 not certified.
