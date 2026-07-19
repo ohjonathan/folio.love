@@ -79,8 +79,39 @@ cross-provider strict-P3 diversity; warning-only; maintainer review is the gate.
   the pre-existing two-file hard-kill limitation documented in the relation-
   capture retro; not introduced here.
 
-## Verdict
+## Verdict (round 1)
 
-No blockers. The required behaviors are implemented and covered by deterministic
-regression tests (no thread races). Provider-limited fallback: strict P3 not
-certified — maintainer PR review remains the gate.
+No blockers found by this isolated Claude-family lens. Provider-limited fallback:
+strict P3 not certified — maintainer PR review remains the gate.
+
+## Maintainer review round (2026-07-19) — P1/P2 findings, now resolved
+
+The human maintainer's review of draft PR #98 caught **four real defects this
+isolated Claude-family lens missed** — concrete evidence for why the
+provider-limited fallback is warning-only and maintainer review is the gate. All
+are now fixed with deterministic regression coverage:
+
+1. **P1 — sidecars written before the lock.** In `convert_diagrams`, sidecar
+   emission (`emit_diagram_notes`) ran *before* `_refresh_deck_diagram_flags`
+   acquired the lock, so contention could occur after a sidecar mutation —
+   contradicting "no mutation on contention." **Fix:** the lock is now acquired
+   in `convert_diagrams` **before** sidecar emission and held across emission +
+   refresh; the refresh was split into a lock-free core
+   (`_refresh_deck_diagram_flags_locked`) + a self-locking wrapper to avoid
+   nesting the non-reentrant lock. Regression:
+   `test_held_lock_blocks_convert_diagrams_before_sidecar_emit`.
+2. **P1 — body not byte-exact for CRLF.** `read_text`/`write_text` normalized
+   CRLF→LF in the body. **Fix:** byte-level `_rewrite_frontmatter_preserving_body`
+   preserves the body bytes exactly. Regression:
+   `test_body_crlf_preserved_byte_for_byte`.
+3. **P1 — fixed temp paths clobbered pre-existing files.** `deck.md.tmp` /
+   `deck.md.rollback.tmp` could overwrite/remove an unrelated pre-existing file.
+   **Fix:** operation-owned unique `tempfile.mkstemp` temps. Regression:
+   `test_preexisting_temp_files_are_not_removed`.
+4. **P2 — no CLI contention regression.** **Fix:**
+   `test_lock_contention_reports_clean_error_no_traceback` proves exit 1, exactly
+   one operator-facing error line, and no traceback even under `--verbose`.
+
+Full credential-free suite after the corrective pass: **2654 passed, 5 skipped**
+(+4 new regressions over the round-1 count). Strict P3 remains uncertified;
+maintainer review is the gate.

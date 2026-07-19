@@ -14,6 +14,14 @@ status: completed
 **provider-limited fallback** review contract. Strict P3 is **not** certified;
 the draft PR remains subject to maintainer review, which is the gate.
 
+**Maintainer corrective pass (2026-07-19).** The maintainer's review of draft
+PR #98 caught four real defects the isolated Claude-family review missed:
+(P1) sidecars were emitted before the lock was acquired; (P1) body preservation
+was not byte-exact for CRLF; (P1) fixed `.md.tmp`/`.md.rollback.tmp` paths could
+remove pre-existing files; (P2) the CLI contention branch had no regression.
+All are fixed and covered (see the invariant map). This is concrete evidence for
+why provider-limited fallback is warning-only and maintainer review is the gate.
+
 ## Change summary
 
 | File | Change |
@@ -27,14 +35,13 @@ the draft PR remains subject to maintainer review, which is the gate.
 
 | Check | Result |
 |-------|--------|
-| Diagram-retry file (`tests/test_diagram_retry.py`) | 33 passed (24 pre-existing + 9 new) |
-| Focused converter/lock/registry/capture/managed-doc set | 324 passed |
-| Lock/rollback/atomic `-k` sweep | 59 passed, 2596 deselected |
+| Diagram-retry file (`tests/test_diagram_retry.py`) | 37 passed (24 pre-existing + 13 new hardening) |
+| Focused converter/lock/registry/capture/managed-doc set | 328 passed |
 | Frozen Tier-4 graph scenarios (`test_graph_queries*`, `test_graph_cli`) | 99 passed |
 | Tier-4 standalone oracle scripts (committed sanitized fixtures) | both exit 0 |
-| **Full credential-free suite** | **2650 passed, 5 skipped** |
+| **Full credential-free suite** | **2654 passed, 5 skipped** |
 | Baseline (`main`, before change) | 2641 passed, 5 skipped |
-| Delta | +9 (exactly the 9 new hardening tests) |
+| Delta | +13 (all new/updated hardening tests) |
 | `git diff --check` | clean |
 | Markdown links in changed docs | no inline links introduced; backtick path references verified to resolve |
 | `scripts/llm-dev verify <manifest>` | PASS (4/4: schema, p3, gate-categories, artifact-paths) |
@@ -55,6 +62,10 @@ the draft PR remains subject to maintainer review, which is the gate.
 | Lock released after success and failure | `test_lock_released_after_success_and_failure` |
 | Prior deck-only behavior for unregistered id preserved | `test_deck_only_write_when_id_not_registered` |
 | Non-retry `convert()` path unaffected | `test_non_retry_convert_path_does_not_use_the_locked_refresh` (+ full suite exercises real `convert()`) |
+| **(P1) Lock held before sidecar emission → no mutation on contention** | `test_held_lock_blocks_convert_diagrams_before_sidecar_emit` |
+| **(P1) Body byte-exact incl. CRLF** | `test_body_crlf_preserved_byte_for_byte` |
+| **(P1) Pre-existing temp files never removed** | `test_preexisting_temp_files_are_not_removed` |
+| **(P2) CLI contention: exit 1, one error line, no traceback (verbose)** | `test_lock_contention_reports_clean_error_no_traceback` |
 
 ## Comparison to baseline
 

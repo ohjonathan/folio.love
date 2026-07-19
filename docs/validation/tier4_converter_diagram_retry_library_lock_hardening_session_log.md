@@ -84,4 +84,30 @@ absolute machine paths are intentionally omitted for redaction.
   `scripts/llm-dev doctor`, and `ontos doctor` results are recorded in the
   report.
 
+## 6. Maintainer corrective pass (round 2)
+
+The maintainer reviewed draft PR #98 and requested four corrections before merge:
+
+- **P1** — lock acquired after sidecar emission. Moved `library_lock` into
+  `convert_diagrams` to wrap `emit_diagram_notes` + the refresh (acquired before
+  emission); split the refresh into `_refresh_deck_diagram_flags_locked` (lock-free
+  core) + `_refresh_deck_diagram_flags` (self-locking wrapper) to avoid nesting
+  the non-reentrant lock. Extraction/render stay outside the lock.
+- **P1** — body not byte-exact for CRLF. Added byte-level, CRLF-tolerant
+  `_rewrite_frontmatter_preserving_body`; helpers now write raw bytes.
+- **P1** — fixed `.md.tmp`/`.md.rollback.tmp` could remove pre-existing files.
+  `_atomic_write_deck` now uses `tempfile.mkstemp` operation-owned unique temps;
+  rollback reuses it.
+- **P2** — no CLI contention regression. Added a CliRunner test (plain + `-v`).
+
+New regressions added: `test_held_lock_blocks_convert_diagrams_before_sidecar_emit`,
+`test_body_crlf_preserved_byte_for_byte`, `test_preexisting_temp_files_are_not_removed`,
+`test_lock_contention_reports_clean_error_no_traceback`.
+
+Re-verification: `tests/test_diagram_retry.py` 37 passed; focused set 328 passed;
+full credential-free suite **2654 passed, 5 skipped**; frozen Tier-4 99 passed;
+`git diff --check` clean; `scripts/llm-dev verify` PASS; changed-path scope OK
+(17 paths); `verify-lifecycle --mode provider-limited-fallback` → review_pending;
+`ontos doctor` OK. PR #98 stays **draft** for another maintainer review.
+
 No live provider calls were made and no corpus was accessed at any point.

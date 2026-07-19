@@ -1,6 +1,7 @@
 """Main conversion orchestrator. Ties the pipeline stages together."""
 
 import logging
+import os
 import re
 import tempfile
 from dataclasses import dataclass, field
@@ -102,6 +103,11 @@ class DiagramRetryResult:
 
 
 _DECK_FRONTMATTER_RE = re.compile(r"^---\n.*?\n---\n", re.DOTALL)
+# Byte-level, newline-tolerant variant used to rewrite the leading frontmatter
+# while preserving the Markdown body byte-for-byte (including CRLF). Matched
+# against raw bytes so `read_text`/`write_text` newline translation can't touch
+# the body.
+_DECK_FRONTMATTER_BYTES_RE = re.compile(rb"^---\r?\n.*?\r?\n---[ \t]*\r?\n", re.DOTALL)
 _DIAGRAM_SLIDE_FLAG_PREFIXES = (
     "diagram_abstained_slide_",
     "diagram_review_required_slide_",
@@ -118,6 +124,29 @@ def _replace_leading_frontmatter(content: str, fm: dict) -> str:
     if _DECK_FRONTMATTER_RE.match(content):
         return _DECK_FRONTMATTER_RE.sub(lambda _m: block, content, count=1)
     return f"{block}\n{content}"
+
+
+def _rewrite_frontmatter_preserving_body(raw: bytes, fm: dict) -> bytes:
+    """Replace the leading YAML frontmatter block in *raw* with a
+    re-serialization of *fm*, preserving the Markdown body **byte-for-byte**
+    (including CRLF line endings).
+
+    Works on raw bytes so ``read_text``/``write_text`` universal-newline
+    translation can never rewrite the body's line endings. The rewritten
+    frontmatter block adopts the original block's newline style so the file
+    stays newline-consistent.
+    """
+    yaml_str = yaml_lib.dump(
+        fm, default_flow_style=False, sort_keys=False, allow_unicode=True
+    )
+    block = f"---\n{yaml_str}---\n"
+    m = _DECK_FRONTMATTER_BYTES_RE.match(raw)
+    if m is not None:
+        if b"\r\n" in m.group(0):
+            block = block.replace("\n", "\r\n")
+        return block.encode("utf-8") + raw[m.end():]
+    # No detectable leading frontmatter: prepend a block, keep the body bytes.
+    return block.encode("utf-8") + b"\n" + raw
 
 
 def _recompute_diagram_review_flags(
@@ -156,19 +185,28 @@ def _recompute_diagram_review_flags(
     return sorted(set(kept) | set(added))
 
 
-def _atomic_write_deck(markdown_path: Path, new_content: str) -> None:
-    """Atomic tmp-then-replace write for a deck document.
+def _atomic_write_deck(markdown_path: Path, data: bytes) -> None:
+    """Atomically write *data* (raw bytes) to the deck.
 
-    Cleans up its own temp file on a handled failure so no orphan ``.tmp``
-    survives, leaving the deck byte-identical when the write fails.
+    Uses an **operation-owned unique** temp file (``tempfile.mkstemp`` in the
+    deck's directory) rather than a fixed ``.tmp`` path, so a pre-existing temp
+    file is never overwritten or removed. Writes bytes (no newline translation)
+    and atomically replaces the target. On a handled failure only this
+    operation's own temp file is unlinked; no pre-existing file is touched.
     """
-    tmp = markdown_path.with_suffix(markdown_path.suffix + ".tmp")
+    directory = markdown_path.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=directory, prefix=markdown_path.name + ".", suffix=".tmp"
+    )
+    tmp = Path(tmp_name)
     try:
-        tmp.write_text(new_content, encoding="utf-8")
-        tmp.replace(markdown_path)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, markdown_path)
     except OSError:
         try:
-            tmp.unlink(missing_ok=True)
+            tmp.unlink()
         except OSError:
             pass
         raise
@@ -176,39 +214,32 @@ def _atomic_write_deck(markdown_path: Path, new_content: str) -> None:
 
 def _write_deck_and_registry(
     markdown_path: Path,
-    new_content: str,
+    new_bytes: bytes,
     registry_path: Path,
     registry_data: dict,
 ) -> None:
-    """Atomically write the deck frontmatter, then the registry, restoring the
-    deck's exact prior bytes if the registry write fails.
+    """Atomically write the deck, then the registry, restoring the deck's exact
+    prior bytes if the registry write fails.
 
     Mirrors the byte-snapshot rollback discipline of the relation-capture writer
     (``folio/capture.py``) so the diagram-retry refresh keeps the deck document
-    and ``registry.json`` consistent. The snapshot is taken from raw bytes (not
-    the decoded text, which ``read_text`` newline-translates) so a rollback is
-    byte-identical. Operation-created temp files are removed on success and on
-    handled failure; no pre-existing file is ever removed.
+    and ``registry.json`` consistent. The snapshot is raw bytes, and both the
+    write and the rollback go through :func:`_atomic_write_deck` (unique
+    operation-owned temp files), so no pre-existing file is ever removed.
     """
     original_doc_bytes = markdown_path.read_bytes()
 
     # Deck write is atomic; on failure the registry is never touched, so the
     # library stays byte-identical and the OSError propagates.
-    _atomic_write_deck(markdown_path, new_content)
+    _atomic_write_deck(markdown_path, new_bytes)
 
     try:
         registry.save_registry(registry_path, registry_data)
     except OSError as exc:
         # Deck changed but the registry write failed → restore the deck bytes.
-        rollback = markdown_path.with_suffix(markdown_path.suffix + ".rollback.tmp")
         try:
-            rollback.write_bytes(original_doc_bytes)
-            rollback.replace(markdown_path)
+            _atomic_write_deck(markdown_path, original_doc_bytes)
         except OSError:
-            try:
-                rollback.unlink(missing_ok=True)
-            except OSError:
-                pass
             raise RuntimeError(
                 "diagram-retry refresh: registry write failed AND deck rollback "
                 "failed; the library may be inconsistent — manual recovery required."
@@ -486,7 +517,15 @@ class FolioConverter:
             )
             retried = diagram_rendering.render_diagram_analyses(retried)
 
-            # Refresh ONLY the targeted sidecars (non-targets are left untouched).
+        # Serialize the canonical-state mutations — sidecar emission AND the
+        # deck-frontmatter + registry refresh — on the shared library lock, so
+        # lock contention leaves the library unmutated (no sidecar is written
+        # before the lock is held). Extraction, render, and provider work above
+        # ran outside the lock. The lock-free core is called directly to avoid
+        # nested acquisition of the non-reentrant lock.
+        library_root = self.config.library_root.resolve()
+        with library_lock(library_root, "convert --diagrams"):
+            # Refresh ONLY the targeted sidecars (non-targets are untouched).
             emit_diagram_notes(
                 deck_dir=deck_dir,
                 deck_slug=deck_name,
@@ -495,9 +534,7 @@ class FolioConverter:
                 analyses=retried,
                 page_profiles=page_profiles,
             )
-
-        # Refresh deck frontmatter diagram review flags + registry (body-preserving).
-        self._refresh_deck_diagram_flags(markdown_path, retried)
+            self._refresh_deck_diagram_flags_locked(markdown_path, retried)
 
         remaining = collect_diagram_retry_candidates(retried)
         refreshed = sum(
@@ -518,60 +555,69 @@ class FolioConverter:
     def _refresh_deck_diagram_flags(self, markdown_path: Path, retried: dict) -> None:
         """Issue #76: update deck frontmatter diagram review flags + registry.
 
-        Recomputes only the ``diagram_*_slide_{n}`` flags for the retried slides
-        (all other flags preserved), rewrites the deck frontmatter in place
-        without touching the body, and syncs the registry entry's
-        frontmatter-authoritative review fields.
-
-        The whole compound write serializes on the shared library lock so it
-        cannot interleave with another Folio writer, and the deck + registry are
-        re-read *inside* the lock (never from a pre-lock snapshot) so a
-        concurrently-authored, unrelated frontmatter change — e.g. canonical
-        relations or ``_llm_metadata`` receipts — is preserved. Lock contention
-        raises ``LibraryLockError`` (surfaced by the CLI) with no mutation; a
-        registry-write failure after the deck write rolls the deck back to its
-        exact prior bytes. Provider/extraction/render work stays outside the lock.
+        Standalone (self-locking) entry point: acquire the shared library lock,
+        then run the lock-free core. :meth:`convert_diagrams` instead holds the
+        lock across sidecar emission *and* this refresh and calls
+        :meth:`_refresh_deck_diagram_flags_locked` directly, to avoid nested
+        acquisition of the non-reentrant lock. Lock contention raises
+        ``LibraryLockError`` (surfaced by the CLI) with no mutation.
         """
         library_root = self.config.library_root.resolve()
         with library_lock(library_root, "convert --diagrams"):
-            try:
-                content = markdown_path.read_text(encoding="utf-8")
-            except OSError:
-                return
-            fm = _read_existing_frontmatter(markdown_path)
-            if not isinstance(fm, dict):
-                return
+            self._refresh_deck_diagram_flags_locked(markdown_path, retried)
 
-            existing_flags = fm.get("review_flags")
-            existing_flags = existing_flags if isinstance(existing_flags, list) else []
-            existing_status = fm.get("review_status")
-            new_flags = _recompute_diagram_review_flags(existing_flags, retried)
-            if new_flags:
-                new_status = "flagged"
-            elif existing_status in {"reviewed", "overridden"}:
-                new_status = existing_status
-            else:
-                new_status = "clean"
+    def _refresh_deck_diagram_flags_locked(
+        self, markdown_path: Path, retried: dict
+    ) -> None:
+        """Lock-free core of the diagram-retry refresh. **The caller MUST hold
+        the library lock** (see :meth:`_refresh_deck_diagram_flags` and
+        :meth:`convert_diagrams`).
 
-            fm["review_flags"] = new_flags
-            fm["review_status"] = new_status
-            new_content = _replace_leading_frontmatter(content, fm)
+        Recomputes only the ``diagram_*_slide_{n}`` flags for the retried slides
+        (all other frontmatter preserved — canonical relations and
+        ``_llm_metadata`` receipts included), rewrites the deck frontmatter in
+        place while preserving the Markdown body byte-for-byte (CRLF-safe), and
+        syncs the registry entry's frontmatter-authoritative review fields with
+        atomic writes + byte-exact rollback. Because the deck and registry are
+        read here — under the caller's lock — the final write is never computed
+        from a stale pre-lock snapshot.
+        """
+        try:
+            raw = markdown_path.read_bytes()
+        except OSError:
+            return
+        fm = _read_existing_frontmatter(markdown_path)
+        if not isinstance(fm, dict):
+            return
 
-            # Registry review fields are frontmatter-authoritative.
-            deck_id = fm.get("id")
-            registry_path = library_root / "registry.json"
-            data = registry.load_registry(registry_path) if deck_id else None
-            decks = data.get("decks", {}) if isinstance(data, dict) else {}
-            if deck_id and deck_id in decks:
-                decks[deck_id]["review_status"] = new_status
-                decks[deck_id]["review_flags"] = new_flags
-                _write_deck_and_registry(
-                    markdown_path, new_content, registry_path, data
-                )
-            else:
-                # No registry row to update (missing/unregistered id): write the
-                # deck only, preserving the prior behavior.
-                _atomic_write_deck(markdown_path, new_content)
+        existing_flags = fm.get("review_flags")
+        existing_flags = existing_flags if isinstance(existing_flags, list) else []
+        existing_status = fm.get("review_status")
+        new_flags = _recompute_diagram_review_flags(existing_flags, retried)
+        if new_flags:
+            new_status = "flagged"
+        elif existing_status in {"reviewed", "overridden"}:
+            new_status = existing_status
+        else:
+            new_status = "clean"
+
+        fm["review_flags"] = new_flags
+        fm["review_status"] = new_status
+        new_bytes = _rewrite_frontmatter_preserving_body(raw, fm)
+
+        # Registry review fields are frontmatter-authoritative.
+        deck_id = fm.get("id")
+        registry_path = self.config.library_root.resolve() / "registry.json"
+        data = registry.load_registry(registry_path) if deck_id else None
+        decks = data.get("decks", {}) if isinstance(data, dict) else {}
+        if deck_id and deck_id in decks:
+            decks[deck_id]["review_status"] = new_status
+            decks[deck_id]["review_flags"] = new_flags
+            _write_deck_and_registry(markdown_path, new_bytes, registry_path, data)
+        else:
+            # No registry row to update (missing/unregistered id): write the
+            # deck only, preserving the prior behavior.
+            _atomic_write_deck(markdown_path, new_bytes)
 
     def convert(
         self,

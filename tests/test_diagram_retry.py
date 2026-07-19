@@ -507,20 +507,19 @@ class TestRefreshDeckDiagramFlagsHardening:
     ):
         # Proof 6: operation-created temp files are absent after both success and
         # a handled failure (registry's own persistent .lock is not asserted on).
+        # Temps are unique mkstemp files named `deck.md.<rand>.tmp`.
         library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
         deck_dir = deck_md.parent
 
         converter._refresh_deck_diagram_flags(
             deck_md, {2: DiagramAnalysis(diagram_type="process")})
-        assert not (deck_dir / "deck.md.tmp").exists()
-        assert not (deck_dir / "deck.md.rollback.tmp").exists()
+        assert list(deck_dir.glob("deck.md.*.tmp")) == []
 
         monkeypatch.setattr(registry, "save_registry", _raise_oserror)
         with pytest.raises(RuntimeError):
             converter._refresh_deck_diagram_flags(
                 deck_md, {3: DiagramAnalysis(diagram_type="process")})
-        assert not (deck_dir / "deck.md.tmp").exists()
-        assert not (deck_dir / "deck.md.rollback.tmp").exists()
+        assert list(deck_dir.glob("deck.md.*.tmp")) == []
 
     def test_lock_released_after_success_and_failure(self, tmp_path, monkeypatch):
         # Proof 7: the library lock is released after success and after a handled
@@ -563,15 +562,74 @@ class TestRefreshDeckDiagramFlagsHardening:
         assert not (library / ".folio.lock").exists()
 
     def test_non_retry_convert_path_does_not_use_the_locked_refresh(self):
-        # Proof 9: the lock-guarded refresh belongs only to the diagram-retry
-        # path; the normal conversion path never calls it (so the new lock has
-        # no effect on ordinary convert()). The full suite exercises real
-        # convert() flows, which would fail if this invariant were violated.
+        # Proof 9: the library lock guards only the diagram-retry path; the
+        # normal conversion path neither refreshes diagram flags nor acquires
+        # the lock. The full suite exercises real convert() flows, which would
+        # fail if this invariant were violated.
         import inspect
         convert_src = inspect.getsource(FolioConverter.convert)
         convert_diagrams_src = inspect.getsource(FolioConverter.convert_diagrams)
         assert "_refresh_deck_diagram_flags" not in convert_src
-        assert "_refresh_deck_diagram_flags" in convert_diagrams_src
+        assert "library_lock" not in convert_src
+        assert "library_lock(" in convert_diagrams_src
+        assert "_refresh_deck_diagram_flags_locked" in convert_diagrams_src
+
+    def test_body_crlf_preserved_byte_for_byte(self, tmp_path):
+        # Proof (maintainer P1): a CRLF-lined deck keeps its body bytes exactly
+        # — read_text/write_text newline translation must not touch the body.
+        library = tmp_path / "library"
+        deck_dir = library / "evidence" / "deck"
+        deck_dir.mkdir(parents=True)
+        deck_md = deck_dir / "deck.md"
+        fm_block = (
+            b"---\r\nid: deck-1\r\nreview_status: flagged\r\n"
+            b"review_flags:\r\n- diagram_review_required_slide_2\r\n---\r\n"
+        )
+        body = b"\r\n# Deck\r\n\r\nLine one.\r\nLine two.\r\n"
+        deck_md.write_bytes(fm_block + body)
+        registry_path = library / "registry.json"
+        registry.upsert_entry(registry_path, registry.RegistryEntry(
+            id="deck-1", title="Deck", markdown_path="evidence/deck/deck.md",
+            deck_dir="evidence/deck", review_status="flagged",
+            review_flags=["diagram_review_required_slide_2"],
+        ))
+        converter = FolioConverter(FolioConfig(library_root=library))
+
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+
+        after = deck_md.read_bytes()
+        m = re.match(rb"^---\r?\n.*?\r?\n---[ \t]*\r?\n", after, re.DOTALL)
+        assert m is not None
+        # Body bytes are byte-for-byte identical (CRLF intact).
+        assert after[m.end():] == body
+        # The flag change still applied.
+        fm = _read_existing_frontmatter(deck_md)
+        assert "diagram_review_required_slide_2" not in fm["review_flags"]
+
+    def test_preexisting_temp_files_are_not_removed(self, tmp_path, monkeypatch):
+        # Proof (maintainer P1): unrelated pre-existing temp files must survive —
+        # the operation uses unique mkstemp temps, never fixed .md.tmp paths.
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        deck_dir = deck_md.parent
+        sentinel = deck_dir / "deck.md.tmp"
+        sentinel.write_text("PRE-EXISTING SENTINEL", encoding="utf-8")
+        rb_sentinel = deck_dir / "deck.md.rollback.tmp"
+        rb_sentinel.write_text("PRE-EXISTING ROLLBACK SENTINEL", encoding="utf-8")
+
+        # Success path.
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+        assert sentinel.read_text(encoding="utf-8") == "PRE-EXISTING SENTINEL"
+        assert rb_sentinel.read_text(encoding="utf-8") == "PRE-EXISTING ROLLBACK SENTINEL"
+
+        # Handled-failure (rollback) path.
+        monkeypatch.setattr(registry, "save_registry", _raise_oserror)
+        with pytest.raises(RuntimeError):
+            converter._refresh_deck_diagram_flags(
+                deck_md, {3: DiagramAnalysis(diagram_type="process")})
+        assert sentinel.read_text(encoding="utf-8") == "PRE-EXISTING SENTINEL"
+        assert rb_sentinel.read_text(encoding="utf-8") == "PRE-EXISTING ROLLBACK SENTINEL"
 
 
 class TestConvertDiagramsOrchestration:
@@ -607,6 +665,58 @@ class TestConvertDiagramsOrchestration:
             return out, MagicMock(), MagicMock()
         monkeypatch.setattr("folio.pipeline.diagram_extraction.analyze_diagram_pages", fake_analyze)
         monkeypatch.setattr("folio.output.diagram_rendering.render_diagram_analyses", lambda a: a)
+
+    def test_held_lock_blocks_convert_diagrams_before_sidecar_emit(
+        self, tmp_path, monkeypatch
+    ):
+        # Maintainer P1: the library lock is acquired BEFORE sidecar emission, so
+        # contention raises with NO mutation — emit is never called and the deck
+        # + registry stay byte-identical. Extraction/render (mocked) run outside
+        # the lock, then acquisition fails.
+        library = tmp_path / "library"
+        deck_dir = library / "evidence" / "deck"
+        deck_dir.mkdir(parents=True)
+        deck_md = deck_dir / "deck.md"
+        deck_md.write_text(
+            "---\nid: deck-1\ncreated: '2026-06-04'\nreview_status: flagged\n"
+            "review_flags:\n- diagram_review_required_slide_2\n---\n\n# Deck\n\nBody.\n"
+        )
+        _write_sidecar(deck_dir, "deck", "20260604", 2, review_required=True,
+                       _extraction_metadata={"pass_a_parse_outcome": "provider_failure"})
+        registry_path = library / "registry.json"
+        registry.upsert_entry(registry_path, registry.RegistryEntry(
+            id="deck-1", title="Deck", markdown_path="evidence/deck/deck.md",
+            deck_dir="evidence/deck", review_status="flagged",
+            review_flags=["diagram_review_required_slide_2"],
+        ))
+        source = tmp_path / "deck.pptx"
+        source.write_bytes(b"fake-pptx")
+
+        config = FolioConfig(library_root=library)
+        converter = FolioConverter(config)
+        monkeypatch.setattr(converter, "_resolve_target", lambda *a, **k: deck_dir)
+
+        emit_calls = {"n": 0}
+
+        def fake_emit(**kwargs):
+            emit_calls["n"] += 1
+            return {}
+        monkeypatch.setattr("folio.output.diagram_notes.emit_diagram_notes", fake_emit)
+
+        page_profiles = {2: _profile("diagram")}
+        retried = {2: DiagramAnalysis(diagram_type="process")}
+        self._patch_stages(monkeypatch, converter, page_profiles, retried)
+
+        deck_before = deck_md.read_bytes()
+        reg_before = registry_path.read_bytes()
+
+        with library_lock(library.resolve(), "held"):
+            with pytest.raises(LibraryLockError):
+                converter.convert_diagrams(source, retry_failed=True)
+
+        assert emit_calls["n"] == 0                       # sidecar emit unreached
+        assert deck_md.read_bytes() == deck_before        # no deck mutation
+        assert registry_path.read_bytes() == reg_before   # no registry mutation
 
     def test_retry_failed_targets_provider_failure_slide(self, tmp_path, monkeypatch):
         library = tmp_path / "library"
@@ -761,3 +871,29 @@ class TestConvertCliDiagramFlags:
         assert result.exit_code == 0
         assert "Diagram retry candidates:" in result.output
         assert "- slide 35: provider_failure" in result.output
+
+    @patch("folio.cli.FolioConverter")
+    def test_lock_contention_reports_clean_error_no_traceback(self, mock_cls, tmp_path):
+        # Maintainer P2: diagram-retry lock contention exits 1 with exactly one
+        # operator-facing error line and NO traceback — even under --verbose.
+        from folio.cli import cli
+        from folio.lock import LibraryLockError
+        src = tmp_path / "deck.pptx"
+        src.write_bytes(b"x")
+        mock_conv = MagicMock()
+        mock_conv.convert_diagrams.side_effect = LibraryLockError(
+            "library lock already held by pid 999 (convert --diagrams)"
+        )
+        mock_cls.return_value = mock_conv
+        report = SimpleNamespace(ready=True, llm_mode="run", checks=())
+
+        for extra in ([], ["-v"]):  # plain and verbose
+            with patch("folio.cli._run_command_preflight", return_value=report):
+                result = self._runner().invoke(
+                    cli, [*extra, "convert", str(src), "--retry-failed-diagrams"]
+                )
+            assert result.exit_code == 1
+            err_lines = [ln for ln in result.output.splitlines() if ln.startswith("✗")]
+            assert len(err_lines) == 1, result.output
+            assert "library lock already held" in err_lines[0]
+            assert "Traceback" not in result.output

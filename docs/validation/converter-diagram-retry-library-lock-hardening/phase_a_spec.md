@@ -55,24 +55,39 @@ Consequences:
 
 ## Design
 
-- `folio/converter.py`: import `library_lock` / `LibraryLockError`; wrap the
-  entire `_refresh_deck_diagram_flags` body in
-  `with library_lock(library_root, "convert --diagrams")`, doing all reads
-  (deck content, frontmatter, registry) and the mutate/write inside the lock.
-- New module-local helpers mirroring the relation-capture writer's correctness
+- `folio/converter.py`: import `library_lock` / `LibraryLockError`. In
+  `convert_diagrams`, after extraction/render, acquire
+  `with library_lock(library_root, "convert --diagrams")` **before** sidecar
+  emission and hold it across both `emit_diagram_notes(...)` and the
+  frontmatter/registry refresh — so lock contention (raised at acquisition,
+  before any sidecar is written) leaves the library unmutated. The extraction,
+  render, and provider work stays outside the lock.
+- Split the refresh into a **lock-free core**
+  (`_refresh_deck_diagram_flags_locked`, called by `convert_diagrams` while it
+  already holds the lock) and a **self-locking wrapper**
+  (`_refresh_deck_diagram_flags`, for standalone callers) — so the non-reentrant
+  lock is never acquired twice.
+- The core does all reads (deck raw bytes, frontmatter, registry) under the
+  caller's lock (no pre-lock snapshot) and rewrites via
+  `_rewrite_frontmatter_preserving_body(raw, fm)`: a byte-level, CRLF-tolerant
+  frontmatter replacement that preserves the Markdown **body bytes exactly**
+  (including CRLF) and matches the original block's newline style.
+- New module-local helpers mirror the relation-capture writer's correctness
   (`folio/capture.py`) rather than importing its private helper across modules
-  (avoids an unstable cross-module dependency) and rather than consolidating the
-  repo's seven existing atomic-write copies (an unrelated refactor):
-  - `_atomic_write_deck(path, content)` — tmp-then-replace, cleaning its temp on
-    failure.
-  - `_write_deck_and_registry(path, content, registry_path, data)` — snapshot
-    the deck's **raw bytes** (not the newline-translated `read_text` string),
-    atomic-write the deck, then save the registry; on registry-write `OSError`
-    restore the exact bytes and raise a plain `RuntimeError` (double-fault →
-    "manual recovery required").
+  (avoids an unstable cross-module dependency) or consolidating the repo's seven
+  existing atomic-write copies (an unrelated refactor):
+  - `_atomic_write_deck(path, data: bytes)` — writes raw bytes through an
+    **operation-owned unique** `tempfile.mkstemp` temp (never a fixed
+    `.md.tmp`), so a pre-existing temp file is never overwritten or removed;
+    cleans up only its own temp on failure.
+  - `_write_deck_and_registry(path, new_bytes, registry_path, data)` — snapshot
+    the deck's **raw bytes**, atomic-write the deck, then save the registry; on
+    registry-write `OSError` restore the exact bytes (also via a unique temp) and
+    raise a plain `RuntimeError` (double-fault → "manual recovery required").
 - `folio/cli.py` `convert` handler: an explicit `except LibraryLockError`
   clause before the generic `except Exception`, printing `✗ {e}` to stderr and
-  exiting 1 with no traceback — matching the other lock-wrapped CLI commands.
+  exiting 1 with no traceback (even under `--verbose`) — matching the other
+  lock-wrapped CLI commands.
 
 ## Non-goals (accepted)
 

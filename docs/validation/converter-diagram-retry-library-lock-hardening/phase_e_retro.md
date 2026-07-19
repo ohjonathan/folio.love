@@ -48,13 +48,26 @@ spec (§7 "Lock discipline").
   couple to a private cross-module helper or refactor all seven copies. Logged
   below as follow-up.
 
+## Maintainer corrective pass (2026-07-19)
+
+The human maintainer's review of draft PR #98 caught four real defects the
+isolated Claude-family review missed, all now fixed with regression coverage:
+(P1) the lock was acquired *after* sidecar emission — moved to before emission,
+held across emission + refresh, with the refresh split into a lock-free core to
+avoid nesting the non-reentrant lock; (P1) body was not byte-exact for CRLF —
+now rewritten at the byte level; (P1) fixed `.md.tmp`/`.md.rollback.tmp` paths
+could clobber pre-existing files — now operation-owned unique `mkstemp` temps;
+(P2) no CLI contention regression — added. This is direct evidence for why the
+provider-limited fallback is warning-only and maintainer review is the gate.
+
 ## Verification
 
-- Full credential-free suite: **2650 passed, 5 skipped** (baseline 2641/5 → +9
-  new hardening tests). Frozen Tier-4 graph scenarios green (no PR #97
-  regression). `git diff --check` clean. Manifest conformance (`scripts/llm-dev
-  verify`) passes; `verify-lifecycle --mode provider-limited-fallback` reports
-  the truthful incomplete state.
+- Full credential-free suite: **2654 passed, 5 skipped** (baseline 2641/5 → +13
+  new/updated hardening tests, incl. the four maintainer-corrective regressions).
+  Frozen Tier-4 graph scenarios green (no PR #97 regression). `git diff --check`
+  clean. Manifest conformance (`scripts/llm-dev verify`) passes;
+  `verify-lifecycle --mode provider-limited-fallback` reports the truthful
+  incomplete state.
 
 ## Follow-ups (out of scope here)
 
