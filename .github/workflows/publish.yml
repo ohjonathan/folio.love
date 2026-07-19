@@ -1,26 +1,132 @@
 name: Publish to PyPI
 
+# Surface the exact requested tag in the Actions run list so maintainers can see
+# at a glance which release a run is publishing.
+run-name: "Publish ${{ github.event.inputs.tag || github.ref_name }}"
+
 on:
   push:
     tags:
       - "v*"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: >-
+          Existing release tag to publish (e.g. v1.8.0). Must equal 'v' + the
+          pyproject version. The dispatch MUST be pinned to this tag so the
+          workflow/OIDC ref matches the build inputs:
+          gh workflow run publish.yml --ref <tag> -f tag=<tag>
+        required: true
+        type: string
+
+# Never publish the same resolved tag twice concurrently, and never cancel a
+# publication already in progress. Concurrency is evaluated before any step runs,
+# so the group may only reference github/inputs contexts (never steps.*).
+concurrency:
+  group: "publish-${{ github.event.inputs.tag || github.ref_name }}"
+  cancel-in-progress: false
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write          # Required for Trusted Publishing
+      id-token: write          # Required for Trusted Publishing (OIDC)
       contents: read           # Required for actions/checkout to read the private repo
 
     steps:
-      - name: Check out repository
+      - name: Resolve and pre-validate release tag
+        id: resolve
+        # Every event value is passed through env vars and quoted in shell. The tag
+        # input is untrusted: never interpolate ${{ ... }} into executable syntax.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            resolved="${INPUT_TAG}"
+            # Bind the AMBIENT workflow/OIDC identity to the tag, not just the
+            # checked-out tree. For workflow_dispatch, GitHub assigns github.ref /
+            # github.sha (which the PyPI publish attestation uses) from the ref the
+            # dispatch was launched on -- NOT from the ref actions/checkout fetches.
+            # So the dispatch itself must be pinned to the tag being published:
+            #   gh workflow run publish.yml --ref <tag> -f tag=<tag>
+            # A dispatch from main, another branch, or a different tag fails here,
+            # before checkout / build / publish.
+            if [ "${REF_TYPE}" != "tag" ]; then
+              echo "::error::workflow_dispatch must be launched on a tag (github.ref_type='${REF_TYPE}', not 'tag'). Re-run: gh workflow run publish.yml --ref <tag> -f tag=<tag>."
+              exit 1
+            fi
+            if [ "${REF}" != "refs/tags/${resolved}" ]; then
+              echo "::error::workflow ref '${REF}' does not match the requested tag 'refs/tags/${resolved}'. The --ref tag and the -f tag input must be identical."
+              exit 1
+            fi
+            if [ "${REF_NAME}" != "${resolved}" ]; then
+              echo "::error::workflow github.ref_name '${REF_NAME}' does not match the requested tag '${resolved}'."
+              exit 1
+            fi
+          else
+            resolved="${REF_NAME}"
+          fi
+          if [ -z "${resolved}" ]; then
+            echo "::error::No release tag resolved (empty input)."
+            exit 1
+          fi
+          # Full anchored match. bash [[ =~ ]] matches the whole string, so an
+          # embedded newline is rejected -> no multi-line GITHUB_OUTPUT injection.
+          # The authoritative format+version check is .github/scripts/check_release_tag.py;
+          # keep this pattern in sync with TAG_RE there.
+          if [[ ! "${resolved}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'${resolved}' is not a valid version tag (expected vMAJOR.MINOR.PATCH); branch names, empty, or malformed values are refused."
+            exit 1
+          fi
+          echo "tag=${resolved}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "## Publishing release"
+            echo "- Requested tag: \`${resolved}\`"
+            echo "- Trigger: \`${EVENT_NAME}\` (workflow ref \`${REF}\`)"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Check out the immutable event commit
         uses: actions/checkout@v5
+        with:
+          # Check out the exact commit captured in the tag-push / tag-pinned-dispatch
+          # event (github.sha), NOT the mutable tag name. Re-resolving refs/tags/<name>
+          # here would reopen a race: a force-moved tag could yield a HEAD that differs
+          # from the attested github.sha. github.sha is immutable for the life of the run.
+          ref: "${{ github.sha }}"
+
+      - name: Verify checked-out commit is the event commit
+        # Fail-closed defense-in-depth: prove HEAD is byte-for-byte the attested
+        # github.sha before any Python setup / install / build / publish. github.sha is
+        # passed as quoted env data.
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "${actual}" != "${EXPECTED_SHA}" ]; then
+            echo "::error::Checked-out HEAD '${actual}' does not match the event commit '${EXPECTED_SHA}'."
+            exit 1
+          fi
+          echo "Verified: HEAD ${actual} == event commit github.sha."
+          echo "- Built commit: \`${actual}\`" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+
+      - name: Verify tag matches package version
+        # Runs after the SHA-pinned checkout (reads that tree's pyproject.toml via
+        # stdlib tomllib) and before installing build tooling / building / publishing.
+        # Binds the validated ambient tag name to the version in the immutable commit.
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+        run: python .github/scripts/check_release_tag.py
 
       - name: Install build tools
         run: python -m pip install --upgrade pip build
