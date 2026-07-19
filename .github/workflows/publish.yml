@@ -4,12 +4,14 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch: {}
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
       id-token: write          # Required for Trusted Publishing
+      contents: read           # Required for actions/checkout to read the private repo
 
     steps:
       - name: Check out repository
