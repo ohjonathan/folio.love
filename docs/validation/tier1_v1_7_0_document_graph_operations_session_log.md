@@ -89,6 +89,28 @@ Commands shown with observed results. Live provider calls: 0.
   `git push`; opened one draft PR against `main` linking PR #89 and Issue #92.
 - (See report/final summary for the commit SHA, PR URL, and gate outputs.)
 
+## Post-D.6 corrective pass (maintainer review of PR #94)
+
+- Confirmed the working checkout: the request named an OneDrive path that is a
+  different repo (`stanza-prequel`); the authoritative branch/HEAD/PR
+  (`feature/...`, `e64abcb`, folio.love #94) resolve to
+  `/Users/Jonathan_Oh/Developer/folio.love`, so the pass ran there. The OneDrive
+  path was not modified.
+- Fix 1 (hub-threshold): `_enumerate_paths` gained `no_expand_hubs` (path,
+  forward out-degree) and `no_enter_hubs` (affected, reverse hubs); `path`
+  computes/enforces/discloses hubs; `affected` representative/alternate share the
+  hub-suppressed reachable graph.
+- Fix 2 (`registry_corrupt`): `_prepare` returns `registry_corrupt` for missing
+  and malformed `registry.json`.
+- Fix 3 (`affected.alternate_path_count`): same-min-length only.
+- Added 13 regression tests. `pytest` focused graph suite → **108 passed**;
+  `pytest tests/` → **2494 passed, 5 skipped**; `git diff --check` exit 0;
+  `scripts/llm-dev verify` 4/4; `review-seats --check` exit 0;
+  `gate-preflight --all` 18/18; `verify-lifecycle --mode provider-limited-fallback`
+  status `provider_limited_fallback_incomplete` (unchanged, disclosed).
+- Committed on the same branch (no history rewrite) and pushed with normal
+  `git push` (guard allowed; private repo). PR #94 kept draft; Issue #92 open.
+
 ## Notes on evidence honesty
 
 External-provider review diversity was harness-blocked (route profile forbids

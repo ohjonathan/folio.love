@@ -39,6 +39,7 @@ Loaded: `ontos_context_map`, `doc_02_product_requirements_document`,
 | E | claude-opus | complete | `phase_e_retro.md` | Retrospective captured | 2026-07-18 |
 | validation | claude-opus | complete | `docs/validation/tier1_v1_7_0_document_graph_operations_{report,session_log,chat_log,prompt}.md` | Mandatory validation quartet complete | 2026-07-18 |
 | handoff | claude-opus | review-ready | Draft PR #94 for `feature/folio-document-graph-operations-v1-7-0` (base `main`) | gate-preflight --all 18/18 PASS; verify-lifecycle provider-limited INCOMPLETE (disclosed); no merge, tag, publish, or Issue #92 close; maintainer review is the gate | 2026-07-18 |
+| corrective | claude-opus | complete | `folio/graph_queries.py`; `tests/test_graph_queries_unit.py`; d4/report/session updates | Fixed 3 PR-review blockers (hub-threshold enforcement in `path` + `affected` consistency; missing/malformed registry → `registry_corrupt`; `affected` alternate = same-min-length). +13 regression tests; focused 108, full 2494/5; gate-preflight --all 18/18; no scope added; PR #94 kept draft, Issue #92 open | 2026-07-18 |
 
 ## Phase 0 scope audit
 

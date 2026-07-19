@@ -25,9 +25,9 @@ product-owner risk (Issue #92).
 
 | Suite | Result |
 |---|---|
-| Focused graph suite (`test_graph.py`, `test_graph_cli.py`, `test_graph_queries.py`, `test_graph_queries_unit.py`, `test_packaging.py`) | 94 passed |
-| New graph-query tests (`test_graph_queries.py` + `test_graph_queries_unit.py`) | 24 + 19 = 43 |
-| Full credential-free suite (`pytest tests/`) | **2481 passed, 5 skipped** (was 2477 pre-slice; +4 D.4 regression tests) |
+| Focused graph suite (`test_graph.py`, `test_graph_cli.py`, `test_graph_queries.py`, `test_graph_queries_unit.py`, `test_packaging.py`) | **108 passed** (94 at D.6; +13 post-D.6 corrective regression tests) |
+| New graph-query tests (`test_graph_queries.py` + `test_graph_queries_unit.py`) | 24 + 32 = 56 |
+| Full credential-free suite (`pytest tests/`) | **2494 passed, 5 skipped** (2481 at D.6; +13 corrective regression tests; 2477 pre-slice) |
 
 ## The 14 Tier-4 scenario results
 
@@ -135,12 +135,36 @@ single highest-precedence reason per node (no double counting, §13.7).
 - `GT-AFF-04` global-reference (unscoped) inclusion remains deferred by design
   (refused as out-of-scope), pending a future inclusion policy.
 
+## Post-D.6 corrective pass (maintainer review of PR #94)
+
+Three maintainer-review blockers were corrected in a narrowly scoped pass (no new
+features/scope/dependencies; provider-limited lifecycle status unchanged):
+
+1. **Hub-threshold now enforced in `graph path`** — a non-endpoint node whose
+   eligible forward out-degree (after relation/scope/flagged/aggregation
+   filtering) meets `--hub-threshold` is disclosed (`result.hubs`) but not
+   expanded, so the threshold changes path reachability; exact source/target
+   endpoints are exempt. `affected` representative/alternate paths now share the
+   reverse traversal's hub-suppressed reachable graph and never route through a
+   hub the reverse search refused to expand.
+2. **`registry_corrupt` taxonomy** — a missing OR malformed `registry.json` now
+   returns `registry_corrupt` (exit 1, `ok:false`, no duplicate stderr under
+   `--json`) for all three commands, instead of a misleading `scope_not_found`.
+3. **`affected.alternate_path_count`** now counts only additional paths of the
+   representative's minimum length (`max(0, #shortest − 1)`), not all simple paths.
+
+Reproductions now pass: 13 new regression tests (path-hub blocking/allowing/
+endpoint-exemption/determinism; affected hub-route consistency; parameterized
+missing+malformed registry across all three commands; affected alternate-count
+0-and-1 cases). Focused suite 108 passed; full suite 2494 passed / 5 skipped;
+`git diff --check` clean; `gate-preflight --all` 18/18.
+
 ## Verdict
 
-Implementation complete and correct against the frozen acceptance contract; full
-suite green; no persistence, no proposal reads, no cross-client disclosure, no
-new dependency. Ships as a **draft PR** for maintainer review; Issue #92 remains
-open; no merge/tag/publish.
+Implementation complete and correct against the frozen acceptance contract plus
+the three corrected review blockers; full suite green; no persistence, no
+proposal reads, no cross-client disclosure, no new dependency. Ships as a
+**draft PR** for maintainer review; Issue #92 remains open; no merge/tag/publish.
 
 ## Artifacts
 

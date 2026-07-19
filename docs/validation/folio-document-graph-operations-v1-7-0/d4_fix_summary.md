@@ -47,3 +47,21 @@ These fixes close code findings only. They do not repair the review-family
 diversity gap: the D.2 and D.5 seats are authorized same-family provider-limited
 fallback evidence, `canonical_p3_evidence` remains false, and maintainer
 draft-PR review remains required.
+
+## Post-D.6 corrective pass (maintainer review of PR #94)
+
+Three additional review blockers were reported on the draft PR and corrected in a
+narrowly scoped pass. No new features, scope, or dependencies were added; the
+provider-limited lifecycle status is unchanged (strict P3 still not certified).
+
+| Finding | Severity | Correction | Regression evidence |
+|---|---|---|---|
+| `graph path --hub-threshold` accepted/echoed but never enforced (`_enumerate_paths` ignored it). | Blocking | Added forward hub detection (eligible out-degree after relation/scope/flagged/aggregation filtering, endpoints exempt); a non-endpoint hub is disclosed (`result.hubs` id/fanout/hidden_candidate_ids) but not expanded, so the threshold changes path reachability. | `test_path_low_hub_threshold_blocks_expansion_through_intermediate_hub`, `test_path_higher_hub_threshold_allows_the_path`, `test_path_exact_source_endpoint_is_not_suppressed`, `test_path_hub_disclosure_is_deterministic` |
+| `affected` representative/alternate paths could route through a hub the reverse traversal refused to expand. | Blocking | The representative/alternate enumeration now shares the reverse traversal's hub-suppressed reachable graph (`no_enter_hubs`): a forward path may not route through a non-seed suppressed hub. | `test_affected_representative_does_not_route_through_suppressed_hub` |
+| Missing `registry.json` loaded as an empty registry and surfaced as `scope_not_found` instead of `registry_corrupt`. | Blocking | `_prepare` returns `registry_corrupt` (exit 1, `ok:false`, no duplicate stderr under `--json`) for both missing and malformed registries, across all three commands. | `test_missing_or_malformed_registry_is_registry_corrupt` (parameterized: explain/path/affected × missing/malformed) |
+| `affected.alternate_path_count` counted all eligible simple paths instead of only same-min-length paths. | Blocking | Alternate count is now `max(0, #shortest − 1)` (only additional paths of the representative's minimum length). | `test_affected_alternate_count_excludes_longer_paths` (expects 0), `test_affected_alternate_count_counts_equal_length_shortest` (expects 1) |
+
+Post-correction: focused graph suite **108 passed**; full credential-free suite
+**2494 passed, 5 skipped**; `git diff --check` clean; `gate-preflight --all`
+18/18; `verify-lifecycle --mode provider-limited-fallback` still reports
+provider-limited INCOMPLETE (unchanged, disclosed).
