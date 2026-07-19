@@ -11,7 +11,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to publish (e.g. v1.8.0). Must equal 'v' + the pyproject version."
+        description: >-
+          Existing release tag to publish (e.g. v1.8.0). Must equal 'v' + the
+          pyproject version. The dispatch MUST be pinned to this tag so the
+          workflow/OIDC ref matches the build inputs:
+          gh workflow run publish.yml --ref <tag> -f tag=<tag>
         required: true
         type: string
 
@@ -32,18 +36,40 @@ jobs:
     steps:
       - name: Resolve and pre-validate release tag
         id: resolve
-        # The workflow input is untrusted: pass every event value through env vars
-        # and quote it in shell. Never interpolate ${{ ... }} into executable syntax.
+        # Every event value is passed through env vars and quoted in shell. The tag
+        # input is untrusted: never interpolate ${{ ... }} into executable syntax.
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PUSH_TAG: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
           INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             resolved="${INPUT_TAG}"
+            # Bind the AMBIENT workflow/OIDC identity to the tag, not just the
+            # checked-out tree. For workflow_dispatch, GitHub assigns github.ref /
+            # github.sha (which the PyPI publish attestation uses) from the ref the
+            # dispatch was launched on -- NOT from the ref actions/checkout fetches.
+            # So the dispatch itself must be pinned to the tag being published:
+            #   gh workflow run publish.yml --ref <tag> -f tag=<tag>
+            # A dispatch from main, another branch, or a different tag fails here,
+            # before checkout / build / publish.
+            if [ "${REF_TYPE}" != "tag" ]; then
+              echo "::error::workflow_dispatch must be launched on a tag (github.ref_type='${REF_TYPE}', not 'tag'). Re-run: gh workflow run publish.yml --ref <tag> -f tag=<tag>."
+              exit 1
+            fi
+            if [ "${REF}" != "refs/tags/${resolved}" ]; then
+              echo "::error::workflow ref '${REF}' does not match the requested tag 'refs/tags/${resolved}'. The --ref tag and the -f tag input must be identical."
+              exit 1
+            fi
+            if [ "${REF_NAME}" != "${resolved}" ]; then
+              echo "::error::workflow github.ref_name '${REF_NAME}' does not match the requested tag '${resolved}'."
+              exit 1
+            fi
           else
-            resolved="${PUSH_TAG}"
+            resolved="${REF_NAME}"
           fi
           if [ -z "${resolved}" ]; then
             echo "::error::No release tag resolved (empty input)."
@@ -61,7 +87,7 @@ jobs:
           {
             echo "## Publishing release"
             echo "- Requested tag: \`${resolved}\`"
-            echo "- Trigger: \`${EVENT_NAME}\`"
+            echo "- Trigger: \`${EVENT_NAME}\` (workflow ref \`${REF}\`)"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Check out repository at the resolved tag

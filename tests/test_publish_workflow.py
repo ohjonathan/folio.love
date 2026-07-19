@@ -15,11 +15,17 @@ publishing workflow.
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+
+BASH = shutil.which("bash")
+requires_bash = pytest.mark.skipif(BASH is None, reason="bash is required to run the resolver step")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HELPER_PATH = REPO_ROOT / ".github" / "scripts" / "check_release_tag.py"
@@ -163,6 +169,35 @@ def _is_publish(s):
     return str(s.get("uses", "")).startswith("pypa/gh-action-pypi-publish")
 
 
+def _resolve_step(wf):
+    return _find(_steps(wf), lambda s: s.get("id") == "resolve")
+
+
+def _run_resolve(wf, env: dict, tmp_path: Path):
+    """Execute the resolver step's actual shell under the given event env.
+
+    Returns (exit_code, GITHUB_OUTPUT contents). This exercises the real workflow
+    logic (not a reimplementation), so ref-identity behaviour is proven, not asserted
+    against a copy.
+    """
+    gh_output = tmp_path / "gh_output"
+    gh_summary = tmp_path / "gh_summary"
+    gh_output.write_text("", encoding="utf-8")
+    gh_summary.write_text("", encoding="utf-8")
+    proc = subprocess.run(
+        [BASH, "-c", _resolve_step(wf)["run"]],
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "GITHUB_OUTPUT": str(gh_output),
+            "GITHUB_STEP_SUMMARY": str(gh_summary),
+            **env,
+        },
+        capture_output=True,
+        text=True,
+    )
+    return proc, gh_output.read_text(encoding="utf-8")
+
+
 @pytest.fixture(scope="module")
 def wf():
     return _load_workflow(PUBLISH_YML)
@@ -225,11 +260,13 @@ def test_version_guard_runs_before_tooling_build_and_publish(wf):
 
 def test_build_and_publish_cannot_run_after_validation_failure(wf):
     steps = _steps(wf)
+    resolve = _resolve_step(wf)
     guard = _find(steps, _is_guard)
-    # The guard must not be allowed to soft-fail.
+    # The ref-identity/format resolver and the version guard must not soft-fail.
+    assert resolve.get("continue-on-error") is not True
     assert guard.get("continue-on-error") is not True
-    # Build/publish must not re-enable themselves on failure.
-    for step in (_find(steps, _is_build), _find(steps, _is_publish)):
+    # Nothing downstream may re-enable itself after a failed validation step.
+    for step in (_find(steps, _is_checkout), _find(steps, _is_build), _find(steps, _is_publish)):
         cond = str(step.get("if", ""))
         assert "always()" not in cond
         assert "failure()" not in cond
@@ -243,6 +280,93 @@ def test_publish_step_has_no_skip_existing(wf):
 
 def test_no_environment_added(wf):
     assert "environment" not in wf["jobs"]["publish"]
+
+
+def test_resolver_is_first_step_and_inspects_ref_identity(wf):
+    steps = _steps(wf)
+    # The ref-identity/format resolver must run before checkout, build, and publish.
+    assert steps[0].get("id") == "resolve"
+    # It must inspect the ambient workflow identity as data via env vars.
+    env = _resolve_step(wf)["env"]
+    assert env["REF"] == "${{ github.ref }}"
+    assert env["REF_NAME"] == "${{ github.ref_name }}"
+    assert env["REF_TYPE"] == "${{ github.ref_type }}"
+    assert env["INPUT_TAG"] == "${{ github.event.inputs.tag }}"
+
+
+# --------------------------------------------------------------------------- #
+# Group C — resolver behaviour (runs the actual step shell)                   #
+# --------------------------------------------------------------------------- #
+def _dispatch_env(ref, ref_name, ref_type, input_tag):
+    return {
+        "EVENT_NAME": "workflow_dispatch",
+        "REF": ref,
+        "REF_NAME": ref_name,
+        "REF_TYPE": ref_type,
+        "INPUT_TAG": input_tag,
+    }
+
+
+@requires_bash
+def test_dispatch_from_main_fails(wf, tmp_path):
+    proc, out = _run_resolve(
+        wf, _dispatch_env("refs/heads/main", "main", "branch", "v1.8.0"), tmp_path
+    )
+    assert proc.returncode != 0
+    assert "tag=" not in out
+
+
+@requires_bash
+def test_dispatch_from_other_branch_fails(wf, tmp_path):
+    proc, out = _run_resolve(
+        wf, _dispatch_env("refs/heads/feature/x", "feature/x", "branch", "v1.8.0"), tmp_path
+    )
+    assert proc.returncode != 0
+    assert "tag=" not in out
+
+
+@requires_bash
+def test_dispatch_from_wrong_tag_fails(wf, tmp_path):
+    proc, out = _run_resolve(
+        wf, _dispatch_env("refs/tags/v1.8.1", "v1.8.1", "tag", "v1.8.0"), tmp_path
+    )
+    assert proc.returncode != 0
+    assert "tag=" not in out
+
+
+@requires_bash
+def test_dispatch_empty_input_fails(wf, tmp_path):
+    proc, out = _run_resolve(
+        wf, _dispatch_env("refs/tags/v1.8.0", "v1.8.0", "tag", ""), tmp_path
+    )
+    assert proc.returncode != 0
+    assert "tag=" not in out
+
+
+@requires_bash
+def test_dispatch_from_matching_tag_passes(wf, tmp_path):
+    proc, out = _run_resolve(
+        wf, _dispatch_env("refs/tags/v1.8.0", "v1.8.0", "tag", "v1.8.0"), tmp_path
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "tag=v1.8.0" in out
+
+
+@requires_bash
+def test_tag_push_resolution_still_valid(wf, tmp_path):
+    proc, out = _run_resolve(
+        wf,
+        {
+            "EVENT_NAME": "push",
+            "REF": "refs/tags/v1.8.0",
+            "REF_NAME": "v1.8.0",
+            "REF_TYPE": "tag",
+            "INPUT_TAG": "",
+        },
+        tmp_path,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "tag=v1.8.0" in out
 
 
 @pytest.mark.parametrize("path", [PUBLISH_YML, TESTS_YML])

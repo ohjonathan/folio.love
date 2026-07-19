@@ -52,8 +52,15 @@ silently built from the default branch instead of the release tag.
    `.github/workflows/publish.yml` so every automatic (tag-push) or manually-retried
    (`workflow_dispatch`) publication builds from exactly one existing version tag and
    fails before build/publish when the tag and `pyproject.toml` version disagree:
-   - `workflow_dispatch` now requires a non-empty string input `tag`; a manual
-     dispatch can never implicitly build from `main`.
+   - `workflow_dispatch` now requires a non-empty string input `tag`, **and the
+     dispatch must itself be launched on that tag**: the resolver requires
+     `github.ref_type == tag`, `github.ref == refs/tags/<input>`, and
+     `github.ref_name == <input>` before checkout. A dispatch from `main`, another
+     branch, or a different tag fails before checkout/build/publish. This is what
+     binds the **ambient workflow/OIDC identity** (`github.ref`/`github.sha`, which
+     PyPI publish attestations use) to the tag — not just the checked-out tree.
+     Required invocation: `gh workflow run publish.yml --ref <tag> -f tag=<tag>`
+     (the `--ref` tag and the `-f tag` input must be identical).
    - Both triggers resolve one canonical tag (push → pushed tag; dispatch → input),
      passed only as **data** via env vars / action inputs (never interpolated into
      shell); the bash pre-filter uses an anchored `[[ =~ ]]` match that also rejects
@@ -87,9 +94,15 @@ silently built from the default branch instead of the release tag.
 
 ## Consequences
 
-- Future publications are bound to the exact version tag; a tag/version mismatch,
-  a branch-like/empty/malformed dispatch input, or a nonexistent tag fails before any
-  build or upload.
+- Future publications bind **both** provenance dimensions to the same tag:
+  **(a) build inputs** — `actions/checkout` fetches `refs/tags/<tag>` and the
+  `tomllib` guard requires the tagged tree's version to equal the tag; and
+  **(b) ambient workflow/OIDC identity** — a tag-push runs with
+  `github.ref = refs/tags/<tag>` inherently, and a `workflow_dispatch` is refused
+  unless it was launched on that same tag (`--ref <tag>`). Only when both are tied to
+  the same tag is provenance fully bound; the initial PR #96 commit secured (a) alone,
+  and this correction adds (b). A tag/version mismatch, a branch-like/empty/malformed
+  input, a different-tag dispatch, or a nonexistent tag fails before any build or upload.
 - **Known limitation (fail-closed, intended):** because the guard executes from the
   checked-out tag tree, dispatching a tag cut *before* this change (e.g. `v1.7.0`,
   whose tree lacks `.github/scripts/check_release_tag.py`) fails at the guard step.
@@ -101,13 +114,16 @@ silently built from the default branch instead of the release tag.
 
 ## Testing
 
-- New `tests/test_publish_workflow.py`: 26 tests (helper format/exact-match/exit-code
-  unit tests + parsed structural workflow-contract assertions). `tests/test_packaging.py`
-  still passes. Full credential-free suite: **2525 passed, 5 skipped** (pre-existing
-  environment-dependent skips).
+- New `tests/test_publish_workflow.py`: 38 tests — helper format/exact-match/exit-code
+  unit tests, parsed structural workflow-contract assertions, and ref-identity
+  behavioural tests that execute the actual resolver shell (dispatch from
+  `main`/other branch/wrong tag/empty input → fail; dispatch from the matching tag and
+  tag-push → resolve `tag=v1.8.0`). `tests/test_packaging.py` still passes. Full
+  credential-free suite: **2532 passed, 5 skipped** (pre-existing environment skips).
 - Guard exercised end-to-end as the workflow runs it: match → exit 0; mismatch,
-  branch-like, and empty → exit 1 with `::error::` messages. Bash pre-filter verified
-  to reject `main`/empty/malformed and the newline-injection case.
+  branch-like, and empty → exit 1 with `::error::` messages. Resolver ref-identity gate
+  verified in bash: `workflow_dispatch` fails unless `github.ref_type=tag`,
+  `github.ref=refs/tags/<input>`, and `github.ref_name=<input>` all agree.
 - `python -c "yaml.safe_load(...)"` on both workflow files parses cleanly; `actionlint`
   not installed → skipped (no dependency added). `git diff --check` clean;
   `scripts/llm-dev doctor` PASS; `ontos doctor` 0 failed. No workflow was dispatched
