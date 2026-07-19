@@ -377,3 +377,162 @@ def test_pending_proposals_are_not_read_as_edges(tmp_path):
     proj = build_projection(config, reg, ResolvedScope("C", "e"))
     # The pending proposal must NOT become a canonical edge.
     assert not any(e.source_id == "a" for e in proj.edges)
+
+
+# --------------------------------------------------------------------------- #
+# Corrective pass — Fix 1: path hub-threshold enforcement
+# --------------------------------------------------------------------------- #
+
+def _hub_path_lib(tmp_path):
+    # Only route S -> T is S -> H -> T; H has out-degree 3 ({T, d1, d2}).
+    return _write_lib(tmp_path, [
+        {"id": "s", "title": "S", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["h"]}},
+        {"id": "h", "title": "H", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["t", "d1", "d2"]}},
+        {"id": "t", "title": "T", "type": "evidence", "client": "C", "engagement": "e"},
+        {"id": "d1", "title": "D1", "type": "evidence", "client": "C", "engagement": "e"},
+        {"id": "d2", "title": "D2", "type": "evidence", "client": "C", "engagement": "e"},
+    ])[2]
+
+
+def _path(cfg, src, tgt, *extra):
+    return runner.invoke(cli, ["--config", str(cfg), "graph", "path", src, tgt,
+                               "--scope", "C/e", "--json", *extra])
+
+
+def test_path_low_hub_threshold_blocks_expansion_through_intermediate_hub(tmp_path):
+    cfg = _hub_path_lib(tmp_path)
+    res = _path(cfg, "s", "t", "--hub-threshold", "3")
+    assert res.exit_code == 0
+    d = json.loads(res.output)["result"]
+    assert d["path_found"] is False  # H (degree 3 >= 3) is a hub, not expanded
+    assert [hub["id"] for hub in d["hubs"]] == ["h"]
+    assert d["hubs"][0]["fanout"] == 3
+    assert d["hubs"][0]["hidden_candidate_ids"] == ["d1", "d2", "t"]
+    assert json.loads(res.output)["exclusions"]["hub_suppressed"] == 3
+
+
+def test_path_higher_hub_threshold_allows_the_path(tmp_path):
+    cfg = _hub_path_lib(tmp_path)
+    d = json.loads(_path(cfg, "s", "t", "--hub-threshold", "4").output)["result"]
+    assert d["path_found"] is True
+    assert d["representative_path"]["node_ids"] == ["s", "h", "t"]
+    assert d["hubs"] == []
+
+
+def test_path_exact_source_endpoint_is_not_suppressed(tmp_path):
+    cfg = _hub_path_lib(tmp_path)
+    # H is the source here; even at threshold 3 (H out-degree 3) it must expand.
+    d = json.loads(_path(cfg, "h", "t", "--hub-threshold", "3").output)["result"]
+    assert d["path_found"] is True
+    assert d["representative_path"]["node_ids"] == ["h", "t"]
+
+
+def test_path_hub_disclosure_is_deterministic(tmp_path):
+    cfg = _hub_path_lib(tmp_path)
+    a = _path(cfg, "s", "t", "--hub-threshold", "3").output
+    b = _path(cfg, "s", "t", "--hub-threshold", "3").output
+    assert a == b  # byte-identical
+
+
+def test_affected_representative_does_not_route_through_suppressed_hub(tmp_path):
+    # X is reached via non-hub A; B is a hub. X must NOT select/count the route
+    # X -> B -> SEED that the reverse traversal refused to expand.
+    cfg = _write_lib(tmp_path, [
+        {"id": "seed", "title": "Seed", "type": "evidence", "client": "C", "engagement": "e"},
+        {"id": "anode", "title": "A", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["seed"]}},
+        {"id": "bhub", "title": "Bhub", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["seed"]}},
+        {"id": "xnode", "title": "X", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["anode", "bhub"]}},
+        {"id": "p1", "title": "P1", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["bhub"]}},
+        {"id": "p2", "title": "P2", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["bhub"]}},
+        {"id": "p3", "title": "P3", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["bhub"]}},
+    ])[2]
+    r = json.loads(runner.invoke(cli, ["--config", str(cfg), "graph", "affected", "seed",
+                                        "--scope", "C/e", "--hub-threshold", "3", "--json"]).output)["result"]
+    ids = {a["node"]["id"] for a in r["affected"]}
+    assert ids == {"anode", "bhub", "xnode"}
+    assert [h["id"] for h in r["hubs"]] == ["bhub"]
+    assert set(r["hidden_behind_hubs"]) == {"p1", "p2", "p3"}
+    x = next(a for a in r["affected"] if a["node"]["id"] == "xnode")
+    assert x["representative_path_to_seed"]["node_ids"] == ["xnode", "anode", "seed"]
+    assert "bhub" not in x["representative_path_to_seed"]["node_ids"]
+    assert x["alternate_path_count"] == 0  # the hub route is not counted
+
+
+# --------------------------------------------------------------------------- #
+# Corrective pass — Fix 2: missing/malformed registry -> registry_corrupt
+# --------------------------------------------------------------------------- #
+
+import pytest  # noqa: E402
+
+
+def _library_without_registry(tmp_path):
+    library = tmp_path / "library"
+    library.mkdir()
+    cfg = tmp_path / "folio.yaml"
+    cfg.write_text(yaml.dump({"library_root": str(library)}))
+    return library, cfg
+
+
+@pytest.mark.parametrize("command,args", [
+    ("explain", ["x"]),
+    ("path", ["x", "y"]),
+    ("affected", ["x"]),
+])
+@pytest.mark.parametrize("mode", ["missing", "malformed"])
+def test_missing_or_malformed_registry_is_registry_corrupt(tmp_path, command, args, mode):
+    library, cfg = _library_without_registry(tmp_path)
+    if mode == "malformed":
+        (library / "registry.json").write_text("{ this is not valid json ")
+    res = runner.invoke(cli, ["--config", str(cfg), "graph", command, *args,
+                              "--scope", "C/e", "--json"])
+    assert res.exit_code == 1
+    env = json.loads(res.output)  # parses cleanly => no duplicate prose mixed in
+    assert env["ok"] is False
+    assert env["result"] is None
+    assert env["error"]["code"] == "registry_corrupt"
+
+
+# --------------------------------------------------------------------------- #
+# Corrective pass — Fix 3: affected alternate count = same-min-length only
+# --------------------------------------------------------------------------- #
+
+def test_affected_alternate_count_excludes_longer_paths(tmp_path):
+    # N -> SEED (len 1, direct) and N -> M -> SEED (len 2). No second shortest.
+    cfg = _write_lib(tmp_path, [
+        {"id": "seed", "title": "Seed", "type": "evidence", "client": "C", "engagement": "e"},
+        {"id": "m", "title": "M", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["seed"]}},
+        {"id": "n", "title": "N", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["seed", "m"]}},
+    ])[2]
+    r = json.loads(runner.invoke(cli, ["--config", str(cfg), "graph", "affected", "seed",
+                                        "--scope", "C/e", "--json"]).output)["result"]
+    n = next(a for a in r["affected"] if a["node"]["id"] == "n")
+    assert n["representative_path_to_seed"]["length"] == 1
+    assert n["alternate_path_count"] == 0  # the longer path is not counted
+
+
+def test_affected_alternate_count_counts_equal_length_shortest(tmp_path):
+    # N -> P -> SEED and N -> Q -> SEED, both length 2; no direct path.
+    cfg = _write_lib(tmp_path, [
+        {"id": "seed", "title": "Seed", "type": "evidence", "client": "C", "engagement": "e"},
+        {"id": "p", "title": "P", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["seed"]}},
+        {"id": "q", "title": "Q", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["seed"]}},
+        {"id": "n", "title": "N", "type": "analysis", "client": "C", "engagement": "e",
+         "relations": {"draws_from": ["p", "q"]}},
+    ])[2]
+    r = json.loads(runner.invoke(cli, ["--config", str(cfg), "graph", "affected", "seed",
+                                        "--scope", "C/e", "--json"]).output)["result"]
+    n = next(a for a in r["affected"] if a["node"]["id"] == "n")
+    assert n["representative_path_to_seed"]["length"] == 2
+    assert n["alternate_path_count"] == 1

@@ -149,11 +149,21 @@ def _prepare(config, command, scope_arg):
     scope/registry error.
     """
     library_root = config.library_root.resolve()
-    registry_data = registry_mod.load_registry(library_root / "registry.json")
+    registry_path = library_root / "registry.json"
+    # A missing OR unparseable registry.json is registry_corrupt (spec §10). A
+    # missing file would otherwise load as an empty registry and mis-surface as
+    # scope_not_found.
+    if not registry_path.exists():
+        return None, _error_result(
+            command, "registry_corrupt",
+            "registry.json is missing; cannot build the graph projection.",
+            [],
+        )
+    registry_data = registry_mod.load_registry(registry_path)
     if registry_data.get("_corrupt"):
         return None, _error_result(
             command, "registry_corrupt",
-            "registry.json is missing or malformed; cannot build the graph projection.",
+            "registry.json is malformed; cannot build the graph projection.",
             [],
         )
     # Structural pre-check before scope resolution (which also enumerates rows):
@@ -449,19 +459,49 @@ def _selected_relations(relations) -> list[str]:
     return chosen or [r for r in RELATION_ORDER if r in DEPENDENCY_RELATIONS]
 
 
+def _eligible_out_neighbors(projection, node_id, relset, *, seed_ids, include_flagged,
+                            include_aggregation, cross_engagement):
+    """Distinct eligible dependency out-neighbors of ``node_id`` in the forward
+    (traversal) direction, after relation/scope/flagged/aggregation filtering."""
+    out = []
+    seen = set()
+    for e in projection.out_edges(node_id):
+        if e.relation not in relset or not e.is_dependency_relation:
+            continue
+        if e.target_id in seen:
+            continue
+        if _transit_reasons(e, e.target_id, projection, seed_ids=seed_ids,
+                            include_flagged=include_flagged,
+                            include_aggregation=include_aggregation,
+                            cross_engagement=cross_engagement):
+            continue
+        seen.add(e.target_id)
+        out.append(e.target_id)
+    return out
+
+
 def _enumerate_paths(projection, a, b, relations, *, max_depth, seed_ids,
-                     include_flagged, include_aggregation, cross_engagement, cap=ALT_PATH_CAP):
-    """All simple directed dependency paths a -> ... -> b within ``max_depth`` hops.
+                     include_flagged, include_aggregation, cross_engagement, cap=ALT_PATH_CAP,
+                     no_expand_hubs=frozenset(), no_enter_hubs=frozenset()):
+    """Simple directed dependency paths a -> ... -> b within ``max_depth`` hops.
 
     Each path is a list of ``(node_id, relation_into_node)`` steps; the first is
-    ``(a, None)``. Returns ``(paths, truncated)``.
+    ``(a, None)``. Returns ``(paths, truncated, entered_hubs)``.
+
+    Hub suppression (both measured in the *traversal* direction, endpoints exempt):
+    - ``no_expand_hubs`` (path): a non-endpoint node in this set is entered but its
+      onward out-edges are NOT expanded — paths cannot continue through it.
+    - ``no_enter_hubs`` (affected representative/alternate): a non-endpoint node in
+      this set is NOT entered at all — the forward path may not route through a
+      reverse-hub the affected search refused to expand.
     """
     relset = set(relations)
     paths: list[list[tuple[str, Optional[str]]]] = []
+    entered_hubs: set[str] = set()
     truncated = False
 
     if a == b:
-        return [[(a, None)]], False
+        return [[(a, None)]], False, entered_hubs
 
     out_by_node: dict[str, list] = {}
     for e in projection.edges:
@@ -475,11 +515,18 @@ def _enumerate_paths(projection, a, b, relations, *, max_depth, seed_ids,
         if len(paths) >= cap:
             truncated = True
             return
+        # Forward hub: enter but do not expand (unless this node is an endpoint).
+        if node in no_expand_hubs and node != a and node != b:
+            entered_hubs.add(node)
+            return
         if (len(step_trail) - 1) >= max_depth:
             return
         for e in out_by_node.get(node, ()):
             t = e.target_id
             if t in node_trail:
+                continue
+            # Reverse hub: never route through a suppressed hub as a non-endpoint.
+            if t in no_enter_hubs and t != b:
                 continue
             if _transit_reasons(e, t, projection, seed_ids=seed_ids,
                                 include_flagged=include_flagged,
@@ -496,7 +543,7 @@ def _enumerate_paths(projection, a, b, relations, *, max_depth, seed_ids,
             dfs(t, node_trail + [t], new_steps)
 
     dfs(a, [a], [(a, None)])
-    return paths, truncated
+    return paths, truncated, entered_hubs
 
 
 def _path_hop_key(path) -> tuple:
@@ -556,10 +603,27 @@ def path(config: FolioConfig, source: str, target: str, *, scope_arg=None, relat
 
     src, tgt = resolved["source"], resolved["target"]
     seed_ids = {src, tgt}
-    paths, truncated = _enumerate_paths(
+    ov = dict(seed_ids=seed_ids, include_flagged=include_flagged,
+              include_aggregation=include_aggregation, cross_engagement=cross_engagement)
+
+    # Forward hubs: a non-endpoint node whose eligible out-degree (measured in the
+    # traversal direction, after relation/scope/flagged/aggregation filtering)
+    # meets the threshold is disclosed but not expanded — paths cannot route
+    # through it. Exact source/target endpoints are exempt.
+    out_neighbors: dict[str, list[str]] = {}
+    for nid in projection.nodes:
+        nb = _eligible_out_neighbors(projection, nid, relset, **ov)
+        if nb:
+            out_neighbors[nid] = nb
+    no_expand_hubs = frozenset(
+        nid for nid, nb in out_neighbors.items()
+        if nid != src and nid != tgt and len(nb) >= hub_threshold
+    )
+
+    paths, truncated, entered_hubs = _enumerate_paths(
         projection, src, tgt, relset, max_depth=max_depth, seed_ids=seed_ids,
         include_flagged=include_flagged, include_aggregation=include_aggregation,
-        cross_engagement=cross_engagement,
+        cross_engagement=cross_engagement, no_expand_hubs=no_expand_hubs,
     )
 
     total = len(paths)
@@ -571,6 +635,17 @@ def path(config: FolioConfig, source: str, target: str, *, scope_arg=None, relat
         representative = _path_view(shortest[0])
         alternate = min(total - 1, ALT_PATH_CAP)
 
+    reached_nodes = {nid for p in paths for nid, _rel in p}
+    hub_disclosures = []
+    hidden_all: set[str] = set()
+    for h in sorted(entered_hubs):
+        hidden = sorted(n for n in out_neighbors.get(h, []) if n not in reached_nodes)
+        hidden_all.update(hidden)
+        hub_disclosures.append({"id": h, "fanout": len(out_neighbors.get(h, [])),
+                                "hidden_candidate_ids": hidden, "hidden_count": len(hidden)})
+    exclusions = _empty_exclusions()
+    exclusions["hub_suppressed"] = len(hidden_all)
+
     result = {
         "source": src,
         "target": tgt,
@@ -578,13 +653,14 @@ def path(config: FolioConfig, source: str, target: str, *, scope_arg=None, relat
         "representative_path": representative,
         "total_path_count": min(total, ALT_PATH_CAP),
         "alternate_path_count": alternate,
+        "hubs": hub_disclosures,
         "relations": relset,
     }
     truncation = {"alternate_paths_truncated": True, "cap": ALT_PATH_CAP} if truncated else None
     envelope = _envelope(
         command, True, _scope_str(projection),
         trust_override=include_flagged, aggregation_override=include_aggregation,
-        exclusions=_empty_exclusions(),
+        exclusions=exclusions,
         bounds=_bounds(limit=None, max_depth=max_depth, hub_threshold=hub_threshold),
         diagnostics=_diagnostics_block(cycles=_cycle_views(projection), truncation=truncation),
         result=result, error=None,
@@ -699,13 +775,17 @@ def affected(config: FolioConfig, seed: str, *, scope_arg=None, relations=None, 
     if total > limit:
         truncation = {"emitted": len(emitted), "total": total, "limit_applied": limit}
 
+    # Representative/alternate paths must respect the SAME hub-suppressed reachable
+    # graph the reverse traversal used: a forward path back to the seed may not
+    # route through a hub whose dependents the affected search refused to expand.
+    suppressed = frozenset(hubs)
     results = []
     for nid in emitted:
         node = projection.nodes[nid]
-        paths, _trunc = _enumerate_paths(
+        paths, _trunc, _eh = _enumerate_paths(
             projection, nid, seed_id, relset, max_depth=max_depth, seed_ids={nid, seed_id},
             include_flagged=include_flagged, include_aggregation=include_aggregation,
-            cross_engagement=cross_engagement,
+            cross_engagement=cross_engagement, no_enter_hubs=suppressed,
         )
         rep = None
         alt = 0
@@ -713,7 +793,8 @@ def affected(config: FolioConfig, seed: str, *, scope_arg=None, relations=None, 
             min_len = min(len(p) for p in paths)
             shortest = sorted((p for p in paths if len(p) == min_len), key=_path_hop_key)
             rep = _path_view(shortest[0])
-            alt = min(len(paths) - 1, ALT_PATH_CAP)
+            # Only additional paths of the representative's minimum length.
+            alt = min(len(shortest) - 1, ALT_PATH_CAP)
         results.append({
             "node": _node_view(node),
             "min_depth": result_depth[nid],
