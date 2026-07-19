@@ -1,26 +1,87 @@
 name: Publish to PyPI
 
+# Surface the exact requested tag in the Actions run list so maintainers can see
+# at a glance which release a run is publishing.
+run-name: "Publish ${{ github.event.inputs.tag || github.ref_name }}"
+
 on:
   push:
     tags:
       - "v*"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish (e.g. v1.8.0). Must equal 'v' + the pyproject version."
+        required: true
+        type: string
+
+# Never publish the same resolved tag twice concurrently, and never cancel a
+# publication already in progress. Concurrency is evaluated before any step runs,
+# so the group may only reference github/inputs contexts (never steps.*).
+concurrency:
+  group: "publish-${{ github.event.inputs.tag || github.ref_name }}"
+  cancel-in-progress: false
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write          # Required for Trusted Publishing
+      id-token: write          # Required for Trusted Publishing (OIDC)
       contents: read           # Required for actions/checkout to read the private repo
 
     steps:
-      - name: Check out repository
+      - name: Resolve and pre-validate release tag
+        id: resolve
+        # The workflow input is untrusted: pass every event value through env vars
+        # and quote it in shell. Never interpolate ${{ ... }} into executable syntax.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            resolved="${INPUT_TAG}"
+          else
+            resolved="${PUSH_TAG}"
+          fi
+          if [ -z "${resolved}" ]; then
+            echo "::error::No release tag resolved (empty input)."
+            exit 1
+          fi
+          # Full anchored match. bash [[ =~ ]] matches the whole string, so an
+          # embedded newline is rejected -> no multi-line GITHUB_OUTPUT injection.
+          # The authoritative format+version check is .github/scripts/check_release_tag.py;
+          # keep this pattern in sync with TAG_RE there.
+          if [[ ! "${resolved}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'${resolved}' is not a valid version tag (expected vMAJOR.MINOR.PATCH); branch names, empty, or malformed values are refused."
+            exit 1
+          fi
+          echo "tag=${resolved}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "## Publishing release"
+            echo "- Requested tag: \`${resolved}\`"
+            echo "- Trigger: \`${EVENT_NAME}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Check out repository at the resolved tag
         uses: actions/checkout@v5
+        with:
+          # Build explicitly from the tag, never the default branch. A nonexistent
+          # tag makes this step fail before any build or publication.
+          ref: "refs/tags/${{ steps.resolve.outputs.tag }}"
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+
+      - name: Verify tag matches package version
+        # Runs after checkout (reads the tag tree's pyproject.toml via stdlib tomllib)
+        # and before installing build tooling / building / publishing.
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+        run: python .github/scripts/check_release_tag.py
 
       - name: Install build tools
         run: python -m pip install --upgrade pip build
