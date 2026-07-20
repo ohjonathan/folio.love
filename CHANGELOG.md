@@ -7,6 +7,8 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
 
 ## [Unreleased]
 
+## [v1.8.0] — 2026-07-20
+
 ### Added
 
 - **Operator-authored dependency-relation capture.** `folio links add` /
@@ -80,12 +82,25 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
   `depends_on` / `draws_from` are operator-authored; `folio digest` writes its
   aggregation `draws_from` edges automatically.
 
+### Migration / compatibility
+
+- **Graph JSON `schema_version` `1.0` → `1.1` is additive and
+  backward-compatible.** Every `1.0` field is unchanged; `1.1` only adds the
+  fourth `operator_authored` edge-origin class and an identity-only `authorship`
+  edge field on `graph explain` / `path` / `affected`. Consumers pinned to the
+  `1.0` field shapes keep parsing `1.1` output unchanged; a consumer that
+  switches on `origin_class` should add an `operator_authored` case. No data
+  migration is required — the graph projection is rebuilt in memory on every
+  invocation and no graph, cache, index, or sidecar is persisted.
+
 ### Notes
 
+- v1.8.0 is a semver **minor** release: it adds public CLI commands
+  (`folio links add` / `folio links remove`, `folio deliverable init`) and an
+  additive graph JSON schema extension (`1.0` → `1.1`), with no breaking changes.
 - No automatic LLM inference of `depends_on` / `draws_from` is added — these
-  remain operator-authored. No package version bump, tag, release, or PyPI
-  publication accompanies this slice. The historical v1.7.0 spec is unchanged;
-  the extension is documented in
+  remain operator-authored. The historical v1.7.0 spec is unchanged; the
+  relation-capture extension is documented in
   `docs/specs/folio_relation_capture_operations_spec.md`.
 
 ## [v1.7.0] — 2026-07-19
