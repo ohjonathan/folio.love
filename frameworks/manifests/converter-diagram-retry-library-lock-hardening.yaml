@@ -6,14 +6,18 @@ summary: >-
   `FolioConverter._refresh_deck_diagram_flags()` updated deck frontmatter and
   `registry.json` without taking the shared library lock and without atomic
   rollback. This hardening serializes that short compound write on
-  `folio.lock.library_lock`, re-reads the deck and registry inside the lock so a
-  concurrently authored, unrelated frontmatter change (canonical relations or
-  `_llm_metadata` receipts) is preserved, writes atomically with byte-exact
-  document rollback on a registry-write failure, and reports lock contention as
-  an operator-visible `folio convert` failure with no mutation and no traceback.
-  The expensive extraction/render/provider portion of conversion stays outside
-  the lock. Runtime hardening only — no new CLI surface, no package version
-  bump, no schema change.
+  `folio.lock.library_lock` (acquired before sidecar emission and held across
+  sidecar emission plus the frontmatter/registry write), re-reads the deck and
+  registry inside the lock so a concurrently authored, unrelated frontmatter
+  change (canonical relations or `_llm_metadata` receipts) is preserved, writes
+  atomically through operation-owned unique temp files (preserving the deck's
+  file mode) with byte-exact document rollback on a registry-write failure, and
+  reports lock contention as an operator-visible `folio convert` failure —
+  leaving the sidecars, deck frontmatter, and registry unchanged — with no
+  traceback. The expensive extraction/render/provider portion of conversion
+  stays outside the lock (image extraction and the diagram cache may already
+  have been written; they are not part of the contention guarantee). Runtime
+  hardening only — no new CLI surface, no package version bump, no schema change.
 
 user_facing: false
 lifecycle_mode: framework lifecycle

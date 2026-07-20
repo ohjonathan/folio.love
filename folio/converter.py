@@ -191,11 +191,18 @@ def _atomic_write_deck(markdown_path: Path, data: bytes) -> None:
     Uses an **operation-owned unique** temp file (``tempfile.mkstemp`` in the
     deck's directory) rather than a fixed ``.tmp`` path, so a pre-existing temp
     file is never overwritten or removed. Writes bytes (no newline translation)
-    and atomically replaces the target. On a handled failure only this
-    operation's own temp file is unlinked; no pre-existing file is touched.
+    and atomically replaces the target. The existing document's permission bits
+    are preserved: ``mkstemp`` creates the temp at ``0600``, so without an
+    explicit ``fchmod`` the replaced deck would silently drop from e.g. ``0644``
+    to ``0600``. On a handled failure only this operation's own temp file is
+    unlinked; no pre-existing file is touched.
     """
     directory = markdown_path.parent
     directory.mkdir(parents=True, exist_ok=True)
+    try:
+        original_mode = os.stat(markdown_path).st_mode & 0o777
+    except OSError:
+        original_mode = None
     fd, tmp_name = tempfile.mkstemp(
         dir=directory, prefix=markdown_path.name + ".", suffix=".tmp"
     )
@@ -203,6 +210,8 @@ def _atomic_write_deck(markdown_path: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
+            if original_mode is not None:
+                os.fchmod(fh.fileno(), original_mode)
         os.replace(tmp, markdown_path)
     except OSError:
         try:
@@ -230,7 +239,7 @@ def _write_deck_and_registry(
     original_doc_bytes = markdown_path.read_bytes()
 
     # Deck write is atomic; on failure the registry is never touched, so the
-    # library stays byte-identical and the OSError propagates.
+    # deck and registry stay byte-identical and the OSError propagates.
     _atomic_write_deck(markdown_path, new_bytes)
 
     try:
@@ -519,9 +528,11 @@ class FolioConverter:
 
         # Serialize the canonical-state mutations — sidecar emission AND the
         # deck-frontmatter + registry refresh — on the shared library lock, so
-        # lock contention leaves the library unmutated (no sidecar is written
-        # before the lock is held). Extraction, render, and provider work above
-        # ran outside the lock. The lock-free core is called directly to avoid
+        # lock contention leaves the sidecars, deck frontmatter, and registry
+        # unchanged (no sidecar is written before the lock is held). Extraction,
+        # render, and provider work above ran outside the lock and may already
+        # have written images / the diagram cache — those are not part of the
+        # contention guarantee. The lock-free core is called directly to avoid
         # nested acquisition of the non-reentrant lock.
         library_root = self.config.library_root.resolve()
         with library_lock(library_root, "convert --diagrams"):
@@ -560,7 +571,8 @@ class FolioConverter:
         lock across sidecar emission *and* this refresh and calls
         :meth:`_refresh_deck_diagram_flags_locked` directly, to avoid nested
         acquisition of the non-reentrant lock. Lock contention raises
-        ``LibraryLockError`` (surfaced by the CLI) with no mutation.
+        ``LibraryLockError`` (surfaced by the CLI) leaving the deck frontmatter
+        and registry unchanged.
         """
         library_root = self.config.library_root.resolve()
         with library_lock(library_root, "convert --diagrams"):

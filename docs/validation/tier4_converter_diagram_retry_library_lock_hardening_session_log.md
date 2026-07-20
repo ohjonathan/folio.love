@@ -104,8 +104,19 @@ New regressions added: `test_held_lock_blocks_convert_diagrams_before_sidecar_em
 `test_body_crlf_preserved_byte_for_byte`, `test_preexisting_temp_files_are_not_removed`,
 `test_lock_contention_reports_clean_error_no_traceback`.
 
-Re-verification: `tests/test_diagram_retry.py` 37 passed; focused set 328 passed;
-full credential-free suite **2654 passed, 5 skipped**; frozen Tier-4 99 passed;
+A second maintainer round then caught one runtime regression and two doc
+inaccuracies introduced by these fixes: (P1) `mkstemp` left the deck at `0600`
+instead of its original mode — fixed by `fchmod`-ing the temp to the original
+deck's permission bits before replace, with regressions
+`test_atomic_write_preserves_file_mode_on_success` and
+`test_file_mode_preserved_across_rollback`; (P2) reworded the over-broad
+"leaves the library unmutated" to "sidecars, deck frontmatter, and registry
+unchanged" across code/changelog/spec/manifest/PR/validation artifacts; (P2)
+corrected stale `9`/`+9` counts and the pre-split implementation summary in the
+report.
+
+Re-verification: `tests/test_diagram_retry.py` 39 passed; focused set 328 passed;
+full credential-free suite **2656 passed, 5 skipped**; frozen Tier-4 99 passed;
 `git diff --check` clean; `scripts/llm-dev verify` PASS; changed-path scope OK
 (17 paths); `verify-lifecycle --mode provider-limited-fallback` → review_pending;
 `ontos doctor` OK. PR #98 stays **draft** for another maintainer review.

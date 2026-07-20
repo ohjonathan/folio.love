@@ -46,9 +46,11 @@ Consequences:
 - Remove operation-created temp files on success and handled failure; never
   remove a pre-existing file.
 - Release the lock on success and every handled failure.
-- Treat lock contention as an explicit operator-visible failure with no mutation
-  and no traceback, following existing converter/CLI conventions (no new
-  envelope).
+- Treat lock contention as an explicit operator-visible failure — leaving the
+  sidecars, deck frontmatter, and registry unchanged — with no traceback,
+  following existing converter/CLI conventions (no new envelope). (Image
+  extraction and the diagram cache run outside the lock and are not part of this
+  guarantee.)
 - Avoid nested acquisition of the non-reentrant library lock.
 - Preserve existing diagram-retry behavior when there is no contention or write
   failure.
@@ -60,8 +62,10 @@ Consequences:
   `with library_lock(library_root, "convert --diagrams")` **before** sidecar
   emission and hold it across both `emit_diagram_notes(...)` and the
   frontmatter/registry refresh — so lock contention (raised at acquisition,
-  before any sidecar is written) leaves the library unmutated. The extraction,
-  render, and provider work stays outside the lock.
+  before any sidecar is written) leaves the sidecars, deck frontmatter, and
+  registry unchanged. The extraction, render, and provider work stays outside
+  the lock (image extraction and the diagram cache may already have been
+  written; they are not part of the contention guarantee).
 - Split the refresh into a **lock-free core**
   (`_refresh_deck_diagram_flags_locked`, called by `convert_diagrams` while it
   already holds the lock) and a **self-locking wrapper**
@@ -79,7 +83,9 @@ Consequences:
   - `_atomic_write_deck(path, data: bytes)` — writes raw bytes through an
     **operation-owned unique** `tempfile.mkstemp` temp (never a fixed
     `.md.tmp`), so a pre-existing temp file is never overwritten or removed;
-    cleans up only its own temp on failure.
+    `fchmod`s the temp to the **original deck's permission bits** before replace
+    (mkstemp creates `0600`, so this keeps e.g. `0644`); cleans up only its own
+    temp on failure.
   - `_write_deck_and_registry(path, new_bytes, registry_path, data)` — snapshot
     the deck's **raw bytes**, atomic-write the deck, then save the registry; on
     registry-write `OSError` restore the exact bytes (also via a unique temp) and

@@ -631,6 +631,33 @@ class TestRefreshDeckDiagramFlagsHardening:
         assert sentinel.read_text(encoding="utf-8") == "PRE-EXISTING SENTINEL"
         assert rb_sentinel.read_text(encoding="utf-8") == "PRE-EXISTING ROLLBACK SENTINEL"
 
+    def test_atomic_write_preserves_file_mode_on_success(self, tmp_path):
+        # Maintainer P1 (round 2): mkstemp creates 0600; the atomic write must
+        # preserve the deck's original mode (a normal 0644 deck stays 0644).
+        import os
+        import stat
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        os.chmod(deck_md, 0o644)
+
+        converter._refresh_deck_diagram_flags(
+            deck_md, {2: DiagramAnalysis(diagram_type="process")})
+
+        assert stat.S_IMODE(os.stat(deck_md).st_mode) == 0o644
+
+    def test_file_mode_preserved_across_rollback(self, tmp_path, monkeypatch):
+        # The rollback write path must also preserve the deck's original mode.
+        import os
+        import stat
+        library, deck_md, registry_path, converter = _build_hardening_deck(tmp_path)
+        os.chmod(deck_md, 0o640)
+        monkeypatch.setattr(registry, "save_registry", _raise_oserror)
+
+        with pytest.raises(RuntimeError):
+            converter._refresh_deck_diagram_flags(
+                deck_md, {2: DiagramAnalysis(diagram_type="process")})
+
+        assert stat.S_IMODE(os.stat(deck_md).st_mode) == 0o640
+
 
 class TestConvertDiagramsOrchestration:
     def _patch_stages(self, monkeypatch, converter, page_profiles, retried_analyses):

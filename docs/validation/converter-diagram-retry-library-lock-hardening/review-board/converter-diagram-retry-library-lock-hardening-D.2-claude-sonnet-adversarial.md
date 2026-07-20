@@ -57,10 +57,13 @@ cross-provider strict-P3 diversity; warning-only; maintainer review is the gate.
    is never nested.
 
 6. **Contention silently mutating or dumping a traceback.** Refuted: contention
-   raises `LibraryLockError` before any read/write (no mutation — proven
-   byte-identical by `test_held_lock_blocks_...`); the CLI clause prints `✗ {e}`
-   to stderr and exits 1 with no traceback, matching sibling lock-wrapped
-   commands.
+   raises `LibraryLockError` before the sidecar/deck/registry write, leaving the
+   sidecars, deck frontmatter, and registry unchanged (proven byte-identical by
+   `test_held_lock_blocks_...`); the CLI clause prints `✗ {e}` to stderr and
+   exits 1 with no traceback, matching sibling lock-wrapped commands. (Round 1
+   overstated this as "no mutation" library-wide; the maintainer round below
+   corrected both the lock placement and the wording — image extraction and the
+   diagram cache run outside the lock and are not part of the guarantee.)
 
 7. **Behavior drift for unregistered decks.** The prior code always rewrote the
    deck even when the id was missing/unregistered. Confirmed preserved via the
@@ -112,6 +115,30 @@ are now fixed with deterministic regression coverage:
    `test_lock_contention_reports_clean_error_no_traceback` proves exit 1, exactly
    one operator-facing error line, and no traceback even under `--verbose`.
 
-Full credential-free suite after the corrective pass: **2654 passed, 5 skipped**
+Full credential-free suite after this corrective pass: **2654 passed, 5 skipped**
 (+4 new regressions over the round-1 count). Strict P3 remains uncertified;
-maintainer review is the gate.
+maintainer review is the gate. *(Superseded by round 2 below: final suite is
+2656 passed, 5 skipped.)*
+
+## Maintainer review round 2 (2026-07-19) — one regression + two doc inaccuracies
+
+A second maintainer pass on the corrective commit found:
+
+1. **P1 (runtime regression) — file mode dropped to `0600`.** `mkstemp` creates
+   the temp at `0600`; `os.replace` then left a normally-`0644` deck at `0600`.
+   **Fix:** `_atomic_write_deck` now `fchmod`s the temp to the original deck's
+   permission bits before replace. Regressions:
+   `test_atomic_write_preserves_file_mode_on_success` and
+   `test_file_mode_preserved_across_rollback`.
+2. **P2 — "leaves the library unmutated" too broad.** Image extraction and the
+   diagram cache write *before* lock acquisition. Reworded to the accurate
+   guarantee — **sidecars, deck frontmatter, and registry unchanged** — across
+   code comments, changelog, spec, manifest, PR description, and validation
+   artifacts.
+3. **P2 — stale report counts.** The report's change-summary and comparison
+   prose still said "9 new / +9" (final is 15 / +15) and predated the
+   locked-core split; corrected.
+
+Final full credential-free suite: **2656 passed, 5 skipped** (baseline 2641/5 →
++15). No further code behavior changed beyond the mode fix. Strict P3 remains
+uncertified; maintainer review is the gate.
