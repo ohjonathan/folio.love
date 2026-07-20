@@ -16,6 +16,7 @@
 | Field validation | claude-opus | pending | docs/validation/tier4_relation_capture_field_validation_*.md | — | — |
 | E (retro) | claude-opus | complete | phase_e_retro.md | — | 2026-07-19 |
 | D.4b (corrective pass PR #97) | claude-opus | complete | corrective_pass_pr97.md | 5 blocking defects fixed + regression-guarded; full suite 2634 passed | 2026-07-19 |
+| Follow-up: converter diagram-retry lock hardening | claude-opus | complete | frameworks/manifests/converter-diagram-retry-library-lock-hardening.yaml | Phase-E follow-up closed: sidecar emission + frontmatter + registry serialized on the library lock (acquired before emission), re-read inside the lock, byte-exact body incl. CRLF, operation-owned unique temps, byte-exact rollback, file-mode preservation, operator-visible contention; 15 deterministic regression tests | 2026-07-19 |
 
 Review mode: **provider-limited fallback** (external Codex/Gemini seats
 route-blocked per `.llm-dev/routes.yaml`; strict P3 NOT certified; maintainer PR

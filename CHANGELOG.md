@@ -57,6 +57,24 @@ deliverable per parent enrich spec §7.7. Subsequent breaking changes follow sta
 
 ### Fixed
 
+- **Converter diagram-retry now serializes its metadata refresh on the library
+  lock.** `folio convert` diagram retries update per-slide sidecar notes, deck
+  frontmatter review flags, and the matching `registry.json` review fields. That
+  compound write now runs under the shared library lock — acquired **before**
+  sidecar emission, so lock contention leaves the sidecars, deck frontmatter,
+  and registry unchanged — re-reading the deck and registry *inside* the lock
+  (so a concurrently authored, unrelated frontmatter change — canonical
+  relations or `_llm_metadata` receipts — is preserved rather than clobbered
+  from a stale snapshot), writing atomically through operation-owned unique temp
+  files (preserving the deck's file mode and never removing a pre-existing file),
+  and rolling the deck back to its exact prior bytes if the registry write fails.
+  The Markdown body is preserved byte-for-byte, **including CRLF line endings**.
+  Lock contention is reported as an operator-visible failure — leaving the
+  sidecars, deck frontmatter, and registry unchanged — with no traceback. The
+  expensive extraction/render/provider work stays outside the lock (image
+  extraction and the diagram cache may already have been written, and are not
+  part of the contention guarantee). Closes the known limitation recorded in the
+  relation-capture spec (§7, "Lock discipline").
 - Corrected the README's overstatement that `folio enrich` proposes all four
   relationships. `folio enrich` proposes only `supersedes` and `impacts`;
   `depends_on` / `draws_from` are operator-authored; `folio digest` writes its

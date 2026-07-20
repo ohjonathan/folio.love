@@ -215,6 +215,25 @@ pre-existing repo path — `folio/converter.py`'s diagram-retry recompute — wr
 frontmatter + `registry.json` without taking this lock; fixing that unlocked
 writer is out of scope here and noted as a known limitation.)
 
+> **Resolution (2026-07-19).** The limitation recorded above is now closed.
+> `folio/converter.py`'s diagram-retry refresh holds this same
+> `folio.lock.library_lock` across **both** per-slide sidecar emission and the
+> deck-frontmatter + `registry.json` write — the lock is acquired *before* any
+> sidecar is written, so contention leaves the **sidecars, deck frontmatter, and
+> registry** unchanged. The deck and registry are re-read *inside* the lock
+> (never from a pre-lock snapshot, so a concurrently authored, unrelated
+> frontmatter change is preserved); writes go through operation-owned unique temp
+> files (a pre-existing temp file is never overwritten or removed, and the deck's
+> file mode is preserved); and the deck is rolled back to its exact prior bytes
+> if the registry write fails. The Markdown body is preserved byte-for-byte,
+> including CRLF line endings. Lock contention surfaces as an operator-visible
+> `folio convert` failure — leaving the sidecars, deck frontmatter, and registry
+> unchanged — with no traceback. The expensive extraction/render/provider portion
+> of conversion deliberately stays outside the lock (image extraction and the
+> diagram cache may already have been written; they are not part of the
+> contention guarantee). The historical fact that PR #97 shipped this as an
+> out-of-scope limitation is preserved above.
+
 For an actual change (`changed: true`):
 
 - Canonical relation lists are written through the shared, single-source

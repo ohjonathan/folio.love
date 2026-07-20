@@ -51,6 +51,13 @@ lifecycle under provider-limited fallback.
 
 - `folio/converter.py` writes frontmatter + registry outside the library lock —
   a pre-existing unlocked writer worth serializing on the same lock.
+  **Resolved 2026-07-19** (deliverable
+  `converter-diagram-retry-library-lock-hardening`): `_refresh_deck_diagram_flags`
+  now acquires the shared library lock, re-reads deck + registry inside the lock,
+  writes atomically with byte-exact rollback on registry-write failure, and
+  reports lock contention as an operator-visible failure. See the relation-capture
+  spec §7 "Lock discipline" resolution note and the `[Unreleased] → Fixed`
+  changelog entry.
 - Consider a curation verb to clear `review_status: flagged` on managed docs so
   the first `links add` from a freshly created doc doesn't require
   `--include-flagged`.
