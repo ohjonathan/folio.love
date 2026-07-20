@@ -32,9 +32,10 @@ spec (§7 "Lock discipline").
   capture writer's correctness (byte-snapshot rollback, atomic tmp-then-replace,
   lock-then-re-read) instead of inventing a new pattern. Existing `library_lock`,
   `registry.save_registry`, and `_replace_leading_frontmatter` were reused as-is.
-- **Deterministic proofs.** All nine regressions use held-lock context managers,
-  a monkeypatched lock that injects a concurrent write on entry, and injected
-  `OSError` — no thread-timing races. Each maps 1:1 to a required invariant.
+- **Deterministic proofs.** All 15 regressions use held-lock context managers, a
+  monkeypatched lock that injects a concurrent write on entry, injected `OSError`,
+  byte/mode assertions, and a CliRunner contention check — no thread-timing races.
+  Each maps to a required invariant.
 - **Scope stayed tight.** Two source files touched; the non-retry `convert()`
   path and the expensive conversion work were left unlocked by design. The
   package version and graph schema were untouched.
@@ -45,10 +46,12 @@ spec (§7 "Lock discipline").
   route-blocked by `.llm-dev/routes.yaml`; review ran as isolated Claude-family
   sessions. `verify-lifecycle` honestly reports INCOMPLETE and maintainer review
   is the gate. Not papered over. See `external_provider_blockage.md`.
-- **Narrow critical section.** Only the frontmatter+registry write is serialized;
-  a crash between sidecar emit and the refresh can still leave sidecars ahead of
-  the frontmatter. This is the intended minimal scope and matches the pre-existing
-  two-file hard-kill limitation; not a new gap.
+- **Narrow critical section.** The lock now serializes sidecar emission together
+  with the frontmatter + registry write, but extraction/render and the diagram
+  cache stay outside it by design; a crash before the lock is acquired can leave
+  the cache/images ahead of the sidecars and frontmatter. This is the intended
+  minimal scope and matches the pre-existing two-file hard-kill limitation; not a
+  new gap.
 - **Eighth atomic-write copy.** Introduced a local atomic-write helper rather than
   couple to a private cross-module helper or refactor all seven copies. Logged
   below as follow-up.

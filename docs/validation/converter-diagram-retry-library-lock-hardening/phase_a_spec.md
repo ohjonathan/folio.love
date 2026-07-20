@@ -97,9 +97,10 @@ Consequences:
 
 ## Non-goals (accepted)
 
-- The lock covers only the frontmatter+registry critical section; the expensive
-  extraction/render/provider work and the full non-retry `convert()` path stay
-  unlocked (pre-existing).
+- The lock covers the canonical-state mutations — sidecar emission plus the
+  deck-frontmatter + registry write — but **not** the expensive
+  extraction/render/provider work or the diagram cache (those stay outside the
+  lock), nor the full non-retry `convert()` path (pre-existing).
 - No new CLI surface, no package version bump, no graph-schema change.
 - Consolidating the seven per-module `_atomic_write*` copies into a shared
   module is left as separate follow-up debt.
